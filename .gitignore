@@ -1,0 +1,26 @@
+# ESP-IDF build output
+build/
+managed_components/
+dependencies.lock
+
+# SDK config (generated, too large for GitHub)
+sdkconfig
+sdkconfig.old
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+# Python
+__pycache__/
+*.pyc
+tests/.venv/
+
+# Backup files from debugging
+main/*.bak_*
