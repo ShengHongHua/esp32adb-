@@ -53,4 +53,15 @@ idf.py -p /dev/ttyACM0 flash
 
 ## 📄 License
 
-MIT License（见 [LICENSE](LICENSE)）。
+Apache License 2.0（见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）。
+
+**⚠️ 强制署名 / Mandatory Attribution**：无论商用还是个人使用，无论完整使用、部分引用还是修改后使用，都必须在您的产品、文档或分发材料的显著位置明确标注：
+
+> 本产品基于（或包含源自）ESP32-ADB 无线调试终端开源项目（作者：huashenghong / GitHub: ShengHongHua）开发/修改。
+> 原始项目：https://github.com/ShengHongHua/esp32adb-
+
+详见 NOTICE 文件。依据 Apache 2.0 第 4 条，再分发必须保留 LICENSE 与 NOTICE。
+
+## 📦 固件下载 / Releases
+
+预编译固件见 [Releases 页面](https://github.com/ShengHongHua/esp32adb-/releases)，下载后按包内说明烧录。
