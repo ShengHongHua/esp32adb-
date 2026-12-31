@@ -224,9 +224,9 @@ static esp_err_t adb_recv_msg(adb_msg_header_t *hdr, uint8_t *data, size_t data_
 static esp_err_t adb_do_auth(const uint8_t *token, size_t token_len) {
     uint8_t signature[256]; size_t sig_len = 0;
     adb_msg_header_t resp; size_t resp_len = 0;
-    uint8_t *resp_data = heap_caps_malloc(ADB_MAXDATA, MALLOC_CAP_SPIRAM);
-    if (!resp_data) resp_data = malloc(ADB_MAXDATA);
-    if (!resp_data) return ESP_ERR_NO_MEM;
+    /* 只需要 token(20B) 或 CNXN banner，握手阶段用 4KB，避免大内存分配失败 */
+    uint8_t *resp_data = malloc(4096);
+    if (!resp_data) { ESP_LOGE(TAG, "AUTH rx buffer alloc failed"); return ESP_ERR_NO_MEM; }
 
     const uint8_t *cur_token = token;
     size_t cur_len = token_len;
@@ -281,10 +281,16 @@ static esp_err_t adb_connect(void) {
         return ESP_FAIL;
     }
     ESP_LOGI(TAG, "CNXN sent, waiting CNXN/AUTH TOKEN");
-    adb_msg_header_t hdr; uint8_t *data = heap_caps_malloc(ADB_MAXDATA, MALLOC_CAP_SPIRAM); if (!data) data = malloc(ADB_MAXDATA); size_t data_len = 0;
+    /* 握手阶段只需要收 CNXN banner / 20 字节 AUTH TOKEN；不要按 ADB_MAXDATA 分配大缓冲，
+       无 PSRAM 时 1MB 分配失败会让 token 被丢弃（表现为 AUTH TOKEN len=0）。 */
+    adb_msg_header_t hdr;
+    const size_t hs_buf = 4096;
+    uint8_t *data = malloc(hs_buf);
+    if (!data) { ESP_LOGE(TAG, "CNXN rx buffer alloc failed"); return ESP_FAIL; }
+    size_t data_len = 0;
     /* 【弹窗修复】按官方协议，CNXN→AUTH TOKEN→SIGNATURE→AUTH TOKEN→RSAPUBLICKEY→用户点弹窗→A_CNXN
        整个链路需要等用户手动操作，原版10秒超时太短，拉到60秒 */
-    if (adb_recv_msg(&hdr, data, 4096, &data_len, 60000) != ESP_OK) { ESP_LOGW(TAG, "no CNXN/AUTH within 60s"); free(data); return ESP_FAIL; }
+    if (adb_recv_msg(&hdr, data, hs_buf, &data_len, 60000) != ESP_OK) { ESP_LOGW(TAG, "no CNXN/AUTH within 60s"); free(data); return ESP_FAIL; }
     ESP_LOGI(TAG, "ADB first resp: cmd=0x%08x arg0=0x%08x len=%u", (unsigned)hdr.command, (unsigned)hdr.arg0, (unsigned)data_len);
     if (hdr.command == A_CNXN) { s_authed = true; free(data); return ESP_OK; }
     if (hdr.command == A_AUTH && hdr.arg0 == ADB_AUTH_TOKEN) {
@@ -308,7 +314,7 @@ esp_err_t adb_host_send_command(const char *shell_cmd) {
 
     uint8_t *output = heap_caps_malloc(ADB_MAXDATA + 1, MALLOC_CAP_SPIRAM);
     if (!output) output = malloc(ADB_MAXDATA + 1);
-    if (!output) return ESP_ERR_NO_MEM;
+    if (!output) { ESP_LOGE(TAG, "capture buffer alloc failed (%u B)", (unsigned)(ADB_MAXDATA + 1)); return ESP_ERR_NO_MEM; }
     while (1) {
         size_t out_len = 0;
         if (adb_recv_msg(&resp, output, ADB_MAXDATA, &out_len, 3000) != ESP_OK) break;
@@ -391,7 +397,7 @@ esp_err_t adb_host_exec_cmd_stream(const char *cmd, adb_shell_chunk_cb_t cb, voi
 
     uint8_t *chunk = heap_caps_malloc(ADB_MAXDATA, MALLOC_CAP_SPIRAM);
     if (!chunk) chunk = malloc(ADB_MAXDATA);
-    if (!chunk) return ESP_ERR_NO_MEM;
+    if (!chunk) { ESP_LOGE(TAG, "stream chunk alloc failed (%u B)", (unsigned)ADB_MAXDATA); return ESP_ERR_NO_MEM; }
     while (1) {
         size_t chunk_len = 0;
         if (adb_recv_msg(&resp, chunk, ADB_MAXDATA, &chunk_len, 10000) != ESP_OK) break;

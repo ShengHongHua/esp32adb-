@@ -21,7 +21,7 @@ typedef struct __attribute__((packed)) {
 /* 【v52】单条WRTE分块上限恢复到1MB。v52起sdkconfig已启用板载8MB Octal PSRAM，
    heap_caps_malloc(1MB, MALLOC_CAP_SPIRAM) 可正常分配，不再爆内部堆。
    部分Android adbd不遵守CNXN协商的maxdata，仍按自身上限发包，64KB会频繁丢包。 */
-#define ADB_MAXDATA       0x00100000
+#define ADB_MAXDATA       0x00008000 /* 32KB：无 PSRAM 配置下不能分配 1MB */
 
 #define ADB_AUTH_TOKEN          1
 #define ADB_AUTH_SIGNATURE      2
