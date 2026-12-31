@@ -413,7 +413,7 @@ esp_err_t adb_host_exec_cmd_capture(const char *cmd, char *out, size_t max_len) 
 }
 
 /* 【v60-隔离id】stream用局部lid/rid，WS shell并发调用不会互相覆盖 */
-esp_err_t adb_host_exec_cmd_stream(const char *cmd, adb_shell_chunk_cb_t cb, void *ctx) {
+static esp_err_t adb_exec_cmd_stream_impl(const char *cmd, adb_shell_chunk_cb_t cb, void *ctx, int recv_timeout_ms) {
     if (!(xEventGroupGetBits(s_events) & ADB_SESSION_READY)) return ESP_ERR_INVALID_STATE;
     uint32_t lid = ++s_local_id;
     char *service = malloc(2048); if (!service) return ESP_ERR_NO_MEM;
@@ -429,7 +429,7 @@ esp_err_t adb_host_exec_cmd_stream(const char *cmd, adb_shell_chunk_cb_t cb, voi
     if (!chunk) { ESP_LOGE(TAG, "stream chunk alloc failed (%u B)", (unsigned)ADB_MAXDATA); return ESP_ERR_NO_MEM; }
     while (1) {
         size_t chunk_len = 0;
-        if (adb_recv_msg(&resp, chunk, ADB_MAXDATA, &chunk_len, 60000) != ESP_OK) break;
+        if (adb_recv_msg(&resp, chunk, ADB_MAXDATA, &chunk_len, recv_timeout_ms) != ESP_OK) break;
         if (resp.command == A_WRTE) {
             if (resp.arg1 != lid) { adb_send_msg(A_OKAY, resp.arg1, resp.arg0, NULL, 0); continue; }
             if (chunk_len > 0 && cb) cb(chunk, chunk_len, ctx);
@@ -440,6 +440,15 @@ esp_err_t adb_host_exec_cmd_stream(const char *cmd, adb_shell_chunk_cb_t cb, voi
         }
     }
     free(chunk); return ESP_OK;
+}
+
+esp_err_t adb_host_exec_cmd_stream(const char *cmd, adb_shell_chunk_cb_t cb, void *ctx) {
+    return adb_exec_cmd_stream_impl(cmd, cb, ctx, 60000);
+}
+
+esp_err_t adb_host_exec_cmd_stream_to(const char *cmd, adb_shell_chunk_cb_t cb, void *ctx, int recv_timeout_ms) {
+    if (recv_timeout_ms < 1000) recv_timeout_ms = 1000;
+    return adb_exec_cmd_stream_impl(cmd, cb, ctx, recv_timeout_ms);
 }
 
 /* 【v60-隔离id】tcpip一次性命令用局部lid */

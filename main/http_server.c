@@ -257,25 +257,59 @@ static esp_err_t api_upload_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-/* 【批次5-录屏v2】用stream执行screenrecord(超时够长)，再sync pull流式下载 */
+/* 【录屏】支持任意分钟/秒；Android screenrecord 单段上限 180 秒：
+   <=180 秒直接返回 MP4；>180 秒返回分段页面，每段在点击播放时按需录制。 */
 static void screenrecord_discard_cb(const uint8_t *data, size_t len, void *ctx) {
     (void)data; (void)len; (void)ctx; /* screenrecord无stdout输出，丢弃即可 */
 }
+
+static void send_screenrecord_unsupported(httpd_req_t *req) {
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_sendstr(req, "<html><body style='background:#000;color:#ff5555;font-size:16px;padding:40px;font-family:sans-serif;'><h2>&#x274C; 此设备不支持录屏</h2><p>手机系统里没有 screenrecord 命令（部分定制ROM或低版本Android移除了它）。</p><p style='color:#ffff55;'>可装第三方录屏App替代。</p></body></html>");
+}
+
 static esp_err_t api_screenrecord_handler(httpd_req_t *req) {
-    /* 【v62】先探测 screenrecord 是否存在，部分定制ROM移除了该命令，给友好提示而不是白屏500 */
+    char q[64] = {0}, sv[24] = {0};
+    int sec = 5;
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
+        if (httpd_query_key_value(q, "sec", sv, sizeof(sv)) == ESP_OK) sec = atoi(sv);
+    }
+    if (sec < 1) sec = 1;
+    if (sec > 86400) sec = 86400;
     char chk[128] = {0};
-    adb_host_lock(); /* 【v63】事务锁：探测+录制+拉取全程持锁 */
+    adb_host_lock();
     if (adb_host_exec_cmd_capture("ls /system/bin/screenrecord", chk, sizeof(chk)) != ESP_OK
         || strstr(chk, "screenrecord") == NULL) {
-        httpd_resp_set_type(req, "text/html; charset=utf-8");
-        httpd_resp_sendstr(req, "<html><body style='background:#000;color:#ff55;font-size:16px;padding:40px;font-family:sans-serif;'><h2>&#x274C; 此设备不支持录屏</h2><p>手机系统里没有 screenrecord 命令（部分定制ROM或低版本Android移除了它）。</p><p style='color:#ffff55;'>可装第三方录屏App替代。</p></body></html>");
-        adb_host_unlock(); /* 【v63】不支持分支也要解锁 */
+        adb_host_unlock();
+        send_screenrecord_unsupported(req);
         return ESP_OK;
     }
-    /* 1. 先让手机录屏（stream版本，recv超时10秒，足够等5秒录制完成） */
-    adb_host_exec_cmd_stream("screenrecord --time-limit 5 /sdcard/esp32_rec.mp4",
-                             screenrecord_discard_cb, NULL);
-    /* 2. 通过 sync pull 拉回 mp4 */
+    char out[32] = {0};
+    adb_host_exec_cmd_capture("rm -f /sdcard/esp32_rec*.mp4", out, sizeof(out));
+    if (sec > 180) {
+        adb_host_unlock();
+        int n = (sec + 179) / 180;
+        httpd_resp_set_type(req, "text/html; charset=utf-8");
+        char head[768];
+        snprintf(head, sizeof(head),
+                 "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>录屏</title>"
+                 "<style>body{background:#0b0b0c;color:#e5e5e5;font-family:-apple-system,sans-serif;margin:0;padding:18px}video{width:100%%;max-height:70vh;background:#000;border-radius:12px;margin:10px 0;display:block}p{color:#8b8b8b;font-size:13px;line-height:1.6}a{color:#7dd3fc}</style></head><body>"
+                 "<h2>录屏 %d 秒</h2><p>Android 单段最长 3 分钟，已分成 %d 段。点击每一段的播放键，该段会开始录制并在完成后自动播放。</p>",
+                 sec, n);
+        httpd_resp_send_chunk(req, head, strlen(head));
+        char part[256];
+        for (int i = 1; i <= n; i++) {
+            snprintf(part, sizeof(part), "<video controls playsinline preload=\"none\" src=\"/api/screenrecord/part?i=%d&total=%d\"></video>\n", i, sec);
+            httpd_resp_send_chunk(req, part, strlen(part));
+        }
+        httpd_resp_send_chunk(req, "</body></html>", 14);
+        httpd_resp_send_chunk(req, NULL, 0);
+        return ESP_OK;
+    }
+    /* <=180 秒：录完直接流式返回 */
+    char cmd[128];
+    snprintf(cmd, sizeof(cmd), "screenrecord --time-limit %d /sdcard/esp32_rec.mp4", sec);
+    adb_host_exec_cmd_stream_to(cmd, screenrecord_discard_cb, NULL, (sec + 45) * 1000);
     if (adb_sync_pull_open("/sdcard/esp32_rec.mp4") != ESP_OK) {
         adb_host_unlock();
         httpd_resp_send_500(req);
@@ -290,10 +324,49 @@ static esp_err_t api_screenrecord_handler(httpd_req_t *req) {
     }
     adb_sync_pull_close();
     httpd_resp_send_chunk(req, NULL, 0);
-    /* 3. 清理手机上的临时文件 */
-    char out[32] = {0};
     adb_host_exec_cmd_capture("rm -f /sdcard/esp32_rec.mp4", out, sizeof(out));
-    adb_host_unlock(); /* 【v63】事务锁释放 */
+    adb_host_unlock();
+    return ESP_OK;
+}
+
+/* 分段录屏：点击某一段时按需录制该 180 秒片段并即时返回 MP4 */
+static esp_err_t api_screenrecord_part_handler(httpd_req_t *req) {
+    char q[96] = {0}, sv[16] = {0}, tv[16] = {0};
+    int idx = 0, total = 0;
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
+        if (httpd_query_key_value(q, "i", sv, sizeof(sv)) == ESP_OK) idx = atoi(sv);
+        if (httpd_query_key_value(q, "total", tv, sizeof(tv)) == ESP_OK) total = atoi(tv);
+    }
+    int n = (total + 179) / 180;
+    if (total < 1 || total > 86400 || idx < 1 || idx > n) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad record request");
+        return ESP_OK;
+    }
+    int chunk = total - (idx - 1) * 180;
+    if (chunk > 180) chunk = 180;
+    char path[64], cmd[160], out[32] = {0};
+    snprintf(path, sizeof(path), "/sdcard/esp32_rec_%d.mp4", idx);
+    snprintf(cmd, sizeof(cmd), "screenrecord --time-limit %d %s", chunk, path);
+    adb_host_lock();
+    adb_host_exec_cmd_stream_to(cmd, screenrecord_discard_cb, NULL, (chunk + 45) * 1000);
+    if (adb_sync_pull_open(path) != ESP_OK) {
+        adb_host_unlock();
+        httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "record segment failed");
+        return ESP_OK;
+    }
+    httpd_resp_set_type(req, "video/mp4");
+    httpd_resp_set_hdr(req, "Content-Disposition", "inline; filename=\"screenrecord_part.mp4\"");
+    uint8_t buf[4096];
+    int r;
+    while ((r = adb_sync_pull_read(buf, sizeof(buf))) > 0) {
+        httpd_resp_send_chunk(req, (const char *)buf, r);
+    }
+    adb_sync_pull_close();
+    httpd_resp_send_chunk(req, NULL, 0);
+    char rmcmd[96];
+    snprintf(rmcmd, sizeof(rmcmd), "rm -f %s", path);
+    adb_host_exec_cmd_capture(rmcmd, out, sizeof(out));
+    adb_host_unlock();
     return ESP_OK;
 }
 
@@ -961,6 +1034,7 @@ esp_err_t http_server_start(void) {
     httpd_uri_t u_api_phone_direct = { .uri="/api/phone_direct", .method=HTTP_GET, .handler=api_phone_direct_handler };
     /* 【批次5-录屏】录制5秒并流式下载 mp4 */
     httpd_uri_t u_api_screenrecord = { .uri="/api/screenrecord", .method=HTTP_GET, .handler=api_screenrecord_handler };
+    httpd_uri_t u_api_screenrecord_part = { .uri="/api/screenrecord/part", .method=HTTP_GET, .handler=api_screenrecord_part_handler };
     /* 【syslog】错误日志读取接口 */
     httpd_uri_t u_api_syslog = { .uri="/api/syslog", .method=HTTP_GET, .handler=api_syslog_handler };
     /* 【v66】密钥发放：前端和手机每30秒来此领取，刷新超时计时并复活文件服务器 */
@@ -987,6 +1061,7 @@ esp_err_t http_server_start(void) {
     httpd_register_uri_handler(server, &u_api_screenshot);
     httpd_register_uri_handler(server, &u_api_phone_direct);
     httpd_register_uri_handler(server, &u_api_screenrecord);
+    httpd_register_uri_handler(server, &u_api_screenrecord_part);
     httpd_register_uri_handler(server, &u_api_fskey);
     httpd_register_uri_handler(server, &u_api_helper_key);
     httpd_register_uri_handler(server, &u_api_volume); /* 【v66】密钥发放 */

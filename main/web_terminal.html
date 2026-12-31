@@ -45,6 +45,7 @@ body{height:100dvh;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liber
 .keys button:active{background:#1e1e20}
 .touch{display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap}
 .touch .lbl{color:#8c8c8c;font-size:11px;width:42px;flex:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
+.touch .unit{color:#8c8c8c;font-size:11px;flex:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
 .touch input{width:58px;background:#121213;border:1px solid #262626;color:#eee;border-radius:9px;padding:8px 7px;outline:none;font-size:12px}
 .touch input:focus{border-color:#3b82f6}
 .touch button{border:1px solid #2a2a2a;background:#171719;color:#ddd;border-radius:9px;padding:8px 11px;font-size:12px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
@@ -76,11 +77,12 @@ body{height:100dvh;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liber
   <div class="grid">
     <button id="shotBtn" class="action" onclick="closeMenu();doScreenshot()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8a2 2 0 0 1 2-2h3l1.5-2h3L15 6h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.2"/></svg>截图</button>
     <button class="action" onclick="closeMenu();doDirect()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>文件管理</button>
-    <button class="action" onclick="closeMenu();screenRecord()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>录屏 5 秒</button>
     <button class="action primary" onclick="closeMenu();doInstallPick()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11m0 0l-3.5-3.5M12 14l3.5-3.5M5 20h14"/></svg>安装 APK</button>
     <button class="action" onclick="closeMenu();doUninstall()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M10 7V5h4v2M8 7l1 13h6l1-13M10 11v5M14 11v5"/></svg>卸载应用</button>
     <button class="action" onclick="clearScreen();closeMenu()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"/></svg>清空屏幕</button>
   </div>
+  <div class="section">录屏</div>
+  <div class="touch"><span class="lbl">时长</span><input id="recMin" type="number" min="0" max="1440" placeholder="0" inputmode="numeric"><span class="unit">分</span><input id="recSec" type="number" min="0" max="59" placeholder="0" inputmode="numeric"><span class="unit">秒</span><button onclick="startRecord()">开始录屏</button></div>
   <div class="section">按键</div>
   <div class="keys">
     <button onclick="kc(4);closeMenu()">返回</button>
@@ -175,7 +177,16 @@ function kc(n){ sendRaw('input keyevent '+n); }
 function gv(id){ var e=document.getElementById(id); return e?e.value.trim():''; }
 function doTap(){ var x=gv('tx'), y=gv('ty'); closeMenu(); if(!x||!y){ addLine('[tap: need x,y]'); return; } sendRaw('input tap '+x+' '+y); }
 function doSwipe(){ var a=gv('sx1'), b=gv('sy1'), c=gv('sx2'), d=gv('sy2'); closeMenu(); if(!a||!b||!c||!d){ addLine('[swipe: need x1 y1 x2 y2]'); return; } sendRaw('input swipe '+a+' '+b+' '+c+' '+d+' 300'); }
-function screenRecord(){ window.open('/api/screenrecord','_blank'); }
+function startRecord(){
+  var m=parseInt(document.getElementById('recMin').value||'0',10)||0;
+  var s=parseInt(document.getElementById('recSec').value||'0',10)||0;
+  if(m<0||s<0||s>59||m*60+s<1){ addLine('[录屏] 请填写正确的分钟和秒数（秒 0-59）'); return; }
+  var total=m*60+s;
+  if(total>86400){ addLine('[录屏] 最长时间为 24 小时'); return; }
+  closeMenu();
+  addLine('[录屏] 开始录制 '+total+' 秒'+(total>180?'（超过 3 分钟会自动分段）':''));
+  window.open('/api/screenrecord?sec='+total,'_blank');
+}
 function doScreenshot(){
   if(shotBusy) return;
   shotBusy=true; var b=document.getElementById('shotBtn'); if(b) b.disabled=true;
@@ -211,7 +222,7 @@ function doUninstall(){ var p=prompt('要卸载的包名:'); if(p&&p.trim()){ cl
 function interceptCmd(c){
   var t=c.trim();
   if(t.indexOf('screencap')>=0){ doScreenshot(); return true; }
-  if(t.indexOf('screenrecord')>=0){ window.open('/api/screenrecord','_blank'); return true; }
+  if(t.indexOf('screenrecord')>=0){ openMenu(); var e=document.getElementById('recMin'); if(e) setTimeout(function(){ e.focus(); },250); return true; }
   if(t==='install'||t.indexOf('install ')===0||t==='adb install'||t.indexOf('adb install ')===0){ doInstallPick(); return true; }
   var u=null;
   if(t.indexOf('uninstall ')===0){ u=t.substring(10).trim().split(' ')[0]; }
