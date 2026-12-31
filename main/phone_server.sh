@@ -11,6 +11,19 @@ FIFO="$DIR/.fifo"
 rm -f "$FIFO"
 mkfifo "$FIFO" || { echo "PHONE_SRV_ERR mkfifo"; exit 1; }
 
+reply_json() {
+  printf 'HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n%s' "$1" "${#2}" "$2"
+}
+reply_file() {
+  if [ -f "$1" ]; then
+    SZ=$(wc -c < "$1" | tr -d ' ')
+    printf 'HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n' "$2" "$SZ"
+    cat "$1"
+  else
+    reply_json "404 Not Found" '{"error":"not found"}'
+  fi
+}
+
 echo "PHONE_SRV_READY PORT=$PORT DIR=$DIR"
 
 handle() {
@@ -28,20 +41,10 @@ handle() {
   done
   [ -z "$CL" ] && CL=0
 
-  reply_json() {
-    printf 'HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' "$1" "${#2}" "$2"
-  }
-  reply_file() {
-    if [ -f "$1" ]; then
-      SZ=$(wc -c < "$1" | tr -d ' ')
-      printf 'HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' "$2" "$SZ"
-      cat "$1"
-    else
-      reply_json "404 Not Found" '{"error":"not found"}'
-    fi
-  }
-
   case "$METHOD" in
+    OPTIONS)
+      printf 'HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+      ;;
     GET)
       case "$PATH_REQ" in
         /ip*)

@@ -251,7 +251,7 @@ void wifi_ap_stop(void) {
     if (esp_wifi_get_mode(&mode) != ESP_OK) return;
     if (mode != WIFI_MODE_AP && mode != WIFI_MODE_APSTA) return;
     esp_wifi_stop();
-    if (s_dns_task_handle) { vTaskDelay(pdMS_TO_TICKS(100)); s_dns_task_handle = NULL; }
+    /* 保留 DNS 任务句柄：任务仍在 recvfrom，重启 AP 后继续使用，避免重复创建任务 */
     ESP_LOGI(TAG, "AP stopped");
 }
 

@@ -1,6 +1,4 @@
 /* 【v66】ESP32 本地文件中转服务器 + 密钥门控
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
  * 浏览器 POST /upload?name=xxx.apk&key=xxx → 存 PSRAM
  * 手机 GET http://<ESP32_IP>:8081/file/xxx.apk?key=xxx → 拉取安装
  * GET /api/fskey → 领取当前密钥（刷新超时计时）
@@ -11,6 +9,8 @@
 #include "esp_http_server.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "lwip/netdb.h"
 #include <string.h>

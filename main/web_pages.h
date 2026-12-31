@@ -173,7 +173,7 @@ static const char *PAGE_SHELL =
 "function doTap(){var x=gv('tx'),y=gv('ty');if(!x||!y){addLine('[tap: need x,y]','err');return;}sendRaw('input tap '+x+' '+y);}"
 "function doSwipe(){var a=gv('sx1'),b=gv('sy1'),c=gv('sx2'),d=gv('sy2');if(!a||!b||!c||!d){addLine('[swipe: need x1 y1 x2 y2]','err');return;}sendRaw('input swipe '+a+' '+b+' '+c+' '+d+' 300');}"
 "function doDirect(){fetch('/api/phone_direct').then(r=>r.json()).then(d=>{if(d.ok){window.open(d.url,'_blank');}else{addLine('[direct] '+d.msg,'err');}}).catch(()=>addLine('[direct] fetch failed','err'));}"
-"function showScreenshot(url){var w=window.open('','_blank');if(w){w.document.write('<html><head><title>Screenshot</title><style>body{margin:0;background:#000;display:flex;justify-content:center;align-items:center;min-height:100vh;}img{max-width:100%;max-height:100vh;object-fit:contain;}</style></head><body><img src=\"'+url+'\" /></body></html>');w.document.close();}else{var a=document.createElement('a');a.href=url;a.download='screenshot.png';a.click();}}"
+"function showScreenshot(url){var ov=document.createElement('div');ov.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;background:#000;z-index:9999;display:flex;align-items:center;justify-content:center;';var img=document.createElement('img');img.src=url;img.style.cssText='max-width:100%;max-height:100%;object-fit:contain;';ov.appendChild(img);ov.onclick=function(){ov.remove();};document.body.appendChild(ov);}"
 "function doScreenshot(){"
 "  addLine('[screenshot] capturing...','info');"
 "  fetch('/api/phone_srv/screenshot').then(function(r){return r.json();}).then(function(d){"

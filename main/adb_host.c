@@ -307,7 +307,7 @@ esp_err_t adb_host_send_command_fast(const char *shell_cmd) {
 /* 【v60-隔离id】capture用局部lid，HTTP handler调用不覆盖其他流 */
 esp_err_t adb_host_exec_cmd_capture(const char *cmd, char *out, size_t max_len) {
     if (!(xEventGroupGetBits(s_events) & ADB_SESSION_READY)) return ESP_ERR_INVALID_STATE;
-    out[0] = '\0';
+    if (out && max_len) out[0] = '\0';
     uint32_t lid = ++s_local_id;
     char *service = malloc(2048); snprintf(service, 2048, "shell:%s", cmd);
     esp_err_t err = adb_send_msg(A_OPEN, lid, 0, service, strlen(service) + 1); free(service);
@@ -327,7 +327,12 @@ esp_err_t adb_host_exec_cmd_capture(const char *cmd, char *out, size_t max_len) 
         if (resp.command == A_WRTE) {
             if (out_len > 0) {
                 output[out_len] = 0;
-                strncat(out, (char*)output, max_len - strlen(out) - 1);
+                if (out && max_len) {
+                    size_t used = strlen(out);
+                    if (used + 1 < max_len) {
+                        strncat(out, (char*)output, max_len - used - 1);
+                    }
+                }
             }
             adb_send_msg(A_OKAY, lid, resp.arg0, NULL, 0);
         } else if (resp.command == A_CLSE) {
