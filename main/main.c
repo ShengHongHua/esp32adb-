@@ -461,7 +461,7 @@ static void handle_reset_menu(void) {
                     /* 动画异常结束但密钥成功：静态显示成功+箭头，等待长按 */
                     fallback_drawn = true;
                     ssd1306_clear();
-                    ssd1306_draw_cn(0, 16, 0x6210); ssd1306_draw_cn(16, 16, 0x529F);
+                    ssd1306_draw_cn(0, 16, 0x5B8C); ssd1306_draw_cn(16, 16, 0x6210);
                     ssd1306_draw_back_arrow(0);
                     ssd1306_update();
                 }
@@ -491,8 +491,8 @@ static void handle_reset_menu(void) {
             vTaskDelay(pdMS_TO_TICKS(800));
         }
 
-        /* 成功提示（wifi 重置与密钥重置共用）：长按确认后显示“成功”并重启退出 */
-        ssd1306_clear(); ssd1306_draw_cn(0, 16, 0x6210); ssd1306_draw_cn(16, 16, 0x529F); ssd1306_update();
+        /* 完成提示（wifi 重置与密钥重置共用）：长按确认后显示“完成”并重启退出 */
+        ssd1306_clear(); ssd1306_draw_cn(0, 16, 0x5B8C); ssd1306_draw_cn(16, 16, 0x6210); ssd1306_update();
         vTaskDelay(pdMS_TO_TICKS(1500));
         esp_restart();
     }

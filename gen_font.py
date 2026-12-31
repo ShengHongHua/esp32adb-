@@ -1,7 +1,7 @@
 from PIL import Image, ImageFont, ImageDraw
 
-FONT_FILE = "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"
-_RAW_CHARS = "主菜单有线调试无线配置命令连接中已扫描设备未发现请插入手机拔掉返回执行成功开启加载初始化等待无设置备系统重置密钥稍候生成新"
+FONT_FILE = "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"
+_RAW_CHARS = "主菜单有线调试无线配置命令连接中已扫描设备未发现请插入手机拔掉返回执行成功开启加载初始化等待无设置备系统重置密钥稍候生成新完"
 CHARS_CN = "".join(dict.fromkeys(_RAW_CHARS))
 CHARS_BIG = "".join(dict.fromkeys(" >1234.WiFi"))
 
