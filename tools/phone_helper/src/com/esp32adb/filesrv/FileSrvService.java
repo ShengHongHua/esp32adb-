@@ -129,10 +129,8 @@ public class FileSrvService extends Service {
     }
 
     private synchronized byte[] adbPub() {
-        if (adbPubTried) return adbPub;
-        adbPubTried = true;
         File f = new File(dir, "board_adb.pub");
-        if (!f.exists()) return null;
+        if (!f.exists()) return adbPub;
         try {
             byte[] raw = AdbLocal.readAll(f);
             int n = raw.length;
@@ -146,11 +144,9 @@ public class FileSrvService extends Service {
     }
 
     private synchronized PrivateKey adbKey() {
-        if (adbKeyTried) return adbKey;
-        adbKeyTried = true;
         File f = new File(dir, KEY_FILE);
-        if (!f.exists()) { flog("adb key file missing"); return null; }
-        try { adbKey = AdbLocal.loadKey(f); flog("adb key loaded"); }
+        if (!f.exists()) { if (adbKey == null) flog("adb key file missing"); return adbKey; }
+        try { adbKey = AdbLocal.loadKey(f); }
         catch (Throwable t) { flog("adb key load failed: " + t); }
         return adbKey;
     }
