@@ -373,11 +373,13 @@ static esp_err_t api_syslog_handler(httpd_req_t *req) {
 /* 【批次2-截屏】先让手机把 PNG 落盘，再用 sync pull 流式回传：
    shell: 通道走 PTY 会改写二进制换行，直接流 screencap -p 结果会损坏（白屏） */
 static esp_err_t api_screenshot_handler(httpd_req_t *req) {
-    char tmp[64] = {0};
+    char tmp[128] = {0};
     adb_host_lock(); /* 【v63】事务锁 */
-    adb_host_exec_cmd_capture("screencap -p /data/local/tmp/esp32_shot.png", tmp, sizeof(tmp));
+    esp_err_t scrc = adb_host_exec_cmd_capture("screencap -p /data/local/tmp/esp32_shot.png", tmp, sizeof(tmp));
+    ESP_LOGI(TAG, "screenshot: screencap rc=%d out='%s'", (int)scrc, tmp);
     esp_err_t perr = adb_sync_pull_open("/data/local/tmp/esp32_shot.png");
     if (perr != ESP_OK) {
+        ESP_LOGW(TAG, "screenshot: pull_open failed rc=%d", (int)perr);
         adb_host_exec_cmd_capture("rm -f /data/local/tmp/esp32_shot.png", tmp, sizeof(tmp));
         adb_host_unlock();
         httpd_resp_send_500(req);
@@ -386,10 +388,12 @@ static esp_err_t api_screenshot_handler(httpd_req_t *req) {
     httpd_resp_set_type(req, "image/png");
     httpd_resp_set_hdr(req, "Cache-Control", "no-cache, no-store");
     uint8_t buf[4096];
-    int r;
+    int r; size_t total = 0; int reads = 0;
     while ((r = adb_sync_pull_read(buf, sizeof(buf))) > 0) {
-        httpd_resp_send_chunk(req, (const char *)buf, r);
+        if (httpd_resp_send_chunk(req, (const char *)buf, r) != ESP_OK) { ESP_LOGW(TAG, "screenshot: chunk send failed at %u", (unsigned)total); break; }
+        total += (size_t)r; reads++;
     }
+    ESP_LOGI(TAG, "screenshot: streamed %u bytes in %d reads", (unsigned)total, reads);
     adb_sync_pull_close();
     adb_host_exec_cmd_capture("rm -f /data/local/tmp/esp32_shot.png", tmp, sizeof(tmp));
     adb_host_unlock();
@@ -545,6 +549,7 @@ static bool phone_port_open(const char *ip, int port) {
 
 /* /api/phone_srv/start: 推脚本到手机并启动 nc HTTP server */
 static esp_err_t api_phone_srv_start_handler(httpd_req_t *req) {
+    ESP_LOGI(TAG, "phone_srv start: begin (running=%d ip=%s)", (int)s_phone_srv_running, s_phone_ip);
     if (s_phone_srv_running && phone_port_open(s_phone_ip, s_phone_port)) {
         char resp[192];
         snprintf(resp, sizeof(resp), "{\"ok\":true,\"phone_ip\":\"%s\",\"port\":%d}", s_phone_ip, s_phone_port);
@@ -556,18 +561,30 @@ static esp_err_t api_phone_srv_start_handler(httpd_req_t *req) {
     adb_host_lock();
     char tmp[128] = {0};
     /* 1. 创建目录 */
-    adb_host_exec_cmd_capture("mkdir -p /data/local/tmp/adb_srv", tmp, sizeof(tmp));
+    esp_err_t rcm = adb_host_exec_cmd_capture("mkdir -p /data/local/tmp/adb_srv", tmp, sizeof(tmp));
+    ESP_LOGI(TAG, "phone_srv start: mkdir rc=%d out='%s'", (int)rcm, tmp);
     /* 2. 推送脚本（TEXT 方式会附结尾 NUL，剥掉） */
     size_t script_len = phone_server_sh_end - phone_server_sh_start;
     while (script_len > 0 && phone_server_sh_start[script_len - 1] == '\0') script_len--;
-    if (adb_sync_push_open("/data/local/tmp/adb_srv/server.sh") == ESP_OK) {
+    esp_err_t po = adb_sync_push_open("/data/local/tmp/adb_srv/server.sh");
+    ESP_LOGI(TAG, "phone_srv start: push_open rc=%d script_len=%u", (int)po, (unsigned)script_len);
+    if (po == ESP_OK) {
+        bool wfail = false;
         size_t off = 0;
         while (off < script_len) {
             size_t chunk = script_len - off > SYNC_DATA_MAX ? SYNC_DATA_MAX : script_len - off;
-            adb_sync_push_write((const uint8_t *)phone_server_sh_start + off, chunk);
+            esp_err_t we = adb_sync_push_write((const uint8_t *)phone_server_sh_start + off, chunk);
+            if (we != ESP_OK) { ESP_LOGE(TAG, "phone_srv start: push_write failed at %u rc=%d", (unsigned)off, (int)we); wfail = true; break; }
             off += chunk;
         }
-        adb_sync_push_close();
+        esp_err_t pc = wfail ? ESP_FAIL : adb_sync_push_close();
+        ESP_LOGI(TAG, "phone_srv start: push_close rc=%d wrote=%u", (int)pc, (unsigned)off);
+        if (pc != ESP_OK) {
+            adb_host_unlock();
+            httpd_resp_set_type(req, "application/json");
+            httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"push script failed\"}");
+            return ESP_OK;
+        }
     } else {
         adb_host_unlock();
         httpd_resp_set_type(req, "application/json");
@@ -575,27 +592,40 @@ static esp_err_t api_phone_srv_start_handler(httpd_req_t *req) {
         return ESP_OK;
     }
     /* 3. chmod + 后台启动 */
-    adb_host_exec_cmd_capture("chmod 755 /data/local/tmp/adb_srv/server.sh", tmp, sizeof(tmp));
+    esp_err_t rcc = adb_host_exec_cmd_capture("chmod 755 /data/local/tmp/adb_srv/server.sh", tmp, sizeof(tmp));
+    ESP_LOGI(TAG, "phone_srv start: chmod rc=%d out='%s'", (int)rcc, tmp);
     /* 【保活】先杀旧实例：模式用 [.]/[8] 避免 pkill 匹配到本命令自身；
        杀旧与启动分两条命令，避免 fast 发送遗留的 CLSE 污染下一条命令 */
-    adb_host_exec_cmd_capture("pkill -f 'adb_srv/server[.]sh' 2>/dev/null; pkill -f 'toybox nc -l -p 888[8]' 2>/dev/null; true", tmp, sizeof(tmp));
+    esp_err_t rck = adb_host_exec_cmd_capture("pkill -f 'adb_srv/server[.]sh' 2>/dev/null; pkill -f 'toybox nc -l -p 888[8]' 2>/dev/null; true", tmp, sizeof(tmp));
+    ESP_LOGI(TAG, "phone_srv start: kill old rc=%d", (int)rck);
     vTaskDelay(pdMS_TO_TICKS(500));
-    adb_host_exec_cmd_capture("nohup sh /data/local/tmp/adb_srv/server.sh 8888 </dev/null >/data/local/tmp/adb_srv/srv.log 2>&1 &", tmp, sizeof(tmp));
+    esp_err_t rcl = adb_host_exec_cmd_capture("nohup sh /data/local/tmp/adb_srv/server.sh 8888 </dev/null >/data/local/tmp/adb_srv/srv.log 2>&1 &", tmp, sizeof(tmp));
+    ESP_LOGI(TAG, "phone_srv start: launch rc=%d", (int)rcl);
     vTaskDelay(pdMS_TO_TICKS(2500));
     /* 4. 获取手机 IP */
     char ip_out[128] = {0};
-    adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", ip_out, sizeof(ip_out));
+    esp_err_t rci = adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", ip_out, sizeof(ip_out));
+    ESP_LOGI(TAG, "phone_srv start: ip route rc=%d out='%s'", (int)rci, ip_out);
     /* 去掉换行 */
     for (int i = 0; ip_out[i]; i++) { if (ip_out[i] == '\n' || ip_out[i] == '\r') { ip_out[i] = 0; break; } }
     if (strlen(ip_out) == 0) {
-        adb_host_exec_cmd_capture("ifconfig wlan0 2>/dev/null | grep 'inet ' | awk '{print $2}' | head -1", ip_out, sizeof(ip_out));
+        esp_err_t rcf = adb_host_exec_cmd_capture("ifconfig wlan0 2>/dev/null | grep 'inet ' | awk '{print $2}' | head -1", ip_out, sizeof(ip_out));
+        ESP_LOGI(TAG, "phone_srv start: ifconfig fallback rc=%d out='%s'", (int)rcf, ip_out);
         for (int i = 0; ip_out[i]; i++) { if (ip_out[i] == '\n' || ip_out[i] == '\r') { ip_out[i] = 0; break; } }
     }
     /* 【自检】确认脚本真的起来了（日志里出现 READY 标记） */
     char srv_chk[128] = {0};
-    adb_host_exec_cmd_capture("grep -q PHONE_SRV_READY /data/local/tmp/adb_srv/srv.log 2>/dev/null && echo SRV_UP", srv_chk, sizeof(srv_chk));
+    esp_err_t rcg = adb_host_exec_cmd_capture("grep -q PHONE_SRV_READY /data/local/tmp/adb_srv/srv.log 2>/dev/null && echo SRV_UP", srv_chk, sizeof(srv_chk));
+    ESP_LOGI(TAG, "phone_srv start: srv.log check rc=%d out='%s'", (int)rcg, srv_chk);
+    char srvlog[512] = {0};
+    adb_host_exec_cmd_capture("cat /data/local/tmp/adb_srv/srv.log 2>/dev/null | tail -c 400", srvlog, sizeof(srvlog));
+    ESP_LOGI(TAG, "phone_srv start: srv.log tail: %s", srvlog);
+    adb_host_exec_cmd_capture("ls -l /data/local/tmp/adb_srv 2>/dev/null", srvlog, sizeof(srvlog));
+    ESP_LOGI(TAG, "phone_srv start: dir: %s", srvlog);
     adb_host_unlock();
-    if (strlen(ip_out) > 0 && (strstr(srv_chk, "SRV_UP") != NULL || phone_port_open(ip_out, s_phone_port))) {
+    bool pto = (strlen(ip_out) > 0) && phone_port_open(ip_out, s_phone_port);
+    ESP_LOGI(TAG, "phone_srv start: ip='%s' READY=%d port_open=%d", ip_out, strstr(srv_chk, "SRV_UP") != NULL, (int)pto);
+    if (strlen(ip_out) > 0 && pto) {
         strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);
         s_phone_srv_running = true;
     }
@@ -631,10 +661,12 @@ static esp_err_t api_phone_srv_install_handler(httpd_req_t *req) {
     snprintf(cmd, sizeof(cmd), "pm install -r /data/local/tmp/adb_srv/%s", name);
     adb_host_lock();
     esp_err_t rc = adb_host_exec_cmd_capture(cmd, out, sizeof(out));
+    ESP_LOGI(TAG, "install: name=%s rc=%d out='%s'", name, (int)rc, out);
     /* 安装完成后删除安装包 */
     snprintf(cmd, sizeof(cmd), "rm -f /data/local/tmp/adb_srv/%s", name);
     adb_host_exec_cmd_capture(cmd, tmp, sizeof(tmp));
     adb_host_unlock();
+    ESP_LOGI(TAG, "install: cleanup rm rc_out='%s'", tmp);
     bool success = (rc == ESP_OK) && (strstr(out, "Success") != NULL);
     /* pm install 输出有换行/引号，合并成单行并转义，否则前端 JSON 解析失败 */
     for (int i = 0; out[i]; i++) {
@@ -650,6 +682,7 @@ static esp_err_t api_phone_srv_install_handler(httpd_req_t *req) {
     }
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, resp);
+    ESP_LOGI(TAG, "install: result success=%d", (int)success);
     return ESP_OK;
 }
 
@@ -657,7 +690,9 @@ static esp_err_t api_phone_srv_install_handler(httpd_req_t *req) {
    返回手机局域网 URL，网页端直接打开该 URL 下载 PNG */
 static esp_err_t api_phone_srv_screenshot_handler(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
-    if (!s_phone_srv_running || strlen(s_phone_ip) == 0 || !phone_port_open(s_phone_ip, s_phone_port)) {
+    bool pto = (strlen(s_phone_ip) > 0) && phone_port_open(s_phone_ip, s_phone_port);
+    ESP_LOGI(TAG, "phone_srv screenshot: running=%d ip='%s' port_open=%d", (int)s_phone_srv_running, s_phone_ip, (int)pto);
+    if (!s_phone_srv_running || strlen(s_phone_ip) == 0 || !pto) {
         httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"phone server not started\"}");
         return ESP_OK;
     }
@@ -692,9 +727,12 @@ static esp_err_t api_phone_srv_upload_handler(httpd_req_t *req) {
         httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"oom\"}");
         return ESP_OK;
     }
+    ESP_LOGI(TAG, "proxy upload: name=%s len=%d", name, (int)req->content_len);
     adb_host_lock();
     bool failed = false;
-    if (adb_sync_push_open(remote) != ESP_OK) {
+    esp_err_t upo = adb_sync_push_open(remote);
+    ESP_LOGI(TAG, "proxy upload: sync push_open rc=%d", (int)upo);
+    if (upo != ESP_OK) {
         failed = true;
     } else {
         int remain = (int)req->content_len;
@@ -705,7 +743,9 @@ static esp_err_t api_phone_srv_upload_handler(httpd_req_t *req) {
             if (adb_sync_push_write(rbuf, (size_t)r) != ESP_OK) { failed = true; break; }
             remain -= r;
         }
-        adb_sync_push_close();
+        esp_err_t upc = adb_sync_push_close();
+        ESP_LOGI(TAG, "proxy upload: done failed=%d push_close rc=%d", (int)failed, (int)upc);
+        if (upc != ESP_OK) failed = true;
     }
     adb_host_unlock();
     free(rbuf);

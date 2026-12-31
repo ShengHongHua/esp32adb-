@@ -25,6 +25,7 @@ reply_file() {
 }
 
 echo "PHONE_SRV_READY PORT=$PORT DIR=$DIR"
+echo "PHONE_SRV_LOOP starting"
 
 handle() {
   IFS= read -r REQ_LINE || return 1
@@ -40,6 +41,7 @@ handle() {
     case "$H" in Content-Length:*|content-length:*) CL=$(printf '%s' "${H#*:}" | tr -cd '0-9');; esac
   done
   [ -z "$CL" ] && CL=0
+  echo "REQ $METHOD $PATH_REQ CL=$CL" >&2
 
   case "$METHOD" in
     OPTIONS)
@@ -84,6 +86,7 @@ handle() {
             : > "$FP"
           fi
           GOT=$(wc -c < "$FP" | tr -d ' ')
+          echo "UPLOAD $FN expected=$CL got=$GOT" >&2
           reply_json "200 OK" "{\"status\":\"uploaded\",\"file\":\"$FN\",\"size\":$GOT}"
           ;;
         *) reply_json "400 Bad Request" '{"error":"unknown POST endpoint"}' ;;
@@ -95,4 +98,5 @@ handle() {
 
 while true; do
   handle < "$FIFO" | toybox nc -l -p "$PORT" > "$FIFO" 2>/dev/null
+  echo "NC_EXIT rc=$?" >&2
 done
