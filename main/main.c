@@ -5,6 +5,8 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_task_wdt.h"
+#include "esp_heap_caps.h"
+#include "sdkconfig.h"
 #include "nvs_store.h"
 #include "nvs_flash.h"
 #include "nvs.h"
@@ -741,6 +743,21 @@ static void fs_key_guard_task(void *arg) {
 }
 
 void app_main(void) {
+    /* 【PSRAM 探测】启动即记录内部 SRAM 与 PSRAM 的可用情况，供日志分析 */
+    ESP_LOGI(TAG, "MEM_PROBE internal_total=%u internal_free=%u internal_largest=%u",
+             (unsigned)heap_caps_get_total_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+#if CONFIG_SPIRAM
+    extern size_t esp_psram_get_size(void);
+    ESP_LOGI(TAG, "MEM_PROBE psram_size=%u psram_total=%u psram_free=%u psram_largest=%u",
+             (unsigned)esp_psram_get_size(),
+             (unsigned)heap_caps_get_total_size(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+#else
+    ESP_LOGI(TAG, "MEM_PROBE psram: SPIRAM disabled in sdkconfig");
+#endif
     esp_task_wdt_deinit(); nvs_cmd_init(); log_buffer_init(); syslog_init(); ssd1306_init(); btn_init();
     /* 【彩蛋】没有密钥或密钥长度/位数不对：先双核生成密钥并播放动画，再继续启动 */
     if (!adb_crypto_has_valid_key()) {
