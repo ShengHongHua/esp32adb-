@@ -154,11 +154,16 @@ esp_err_t adb_crypto_sign_token(const uint8_t *token, size_t token_len,
                                 uint8_t *signature, size_t *sig_len)
 {
     if (!s_key_ready) return ESP_ERR_INVALID_STATE;
-    uint8_t hash[20]; size_t hash_len = 0;
-    psa_status_t st = psa_hash_compute(PSA_ALG_SHA_1, token, token_len, hash, sizeof(hash), &hash_len);
-    if (st != PSA_SUCCESS || hash_len != 20) return ESP_FAIL;
+    /* 【双弹窗修复】官方 adb 语义（AOSP adb_auth.cpp）为：
+       RSA_sign(NID_sha1, token, TOKEN_SIZE, ...)——把 20 字节 token 本身
+       当作 SHA-1 摘要直接做 PKCS#1 v1.5 签名；设备端用
+       RSA_verify(NID_sha1, token, ...) 校验。
+       原实现先对 token 多做了一层 SHA-1（双重哈希），设备端验签必然失败，
+       导致每次握手都只能推 RSAPUBLICKEY 弹窗；重连时第二次握手无法用已保存的密钥静默通过，
+       于是授权窗弹两次。去掉多余的哈希层后，首次弹窗确认、重连静默验签。 */
+    if (token_len != 20) return ESP_ERR_INVALID_ARG;
     size_t out_len = 0;
-    st = psa_sign_hash(s_key_id, ADB_SIG_ALG, hash, hash_len, signature, ADB_N_BYTES, &out_len);
+    psa_status_t st = psa_sign_hash(s_key_id, ADB_SIG_ALG, token, token_len, signature, ADB_N_BYTES, &out_len);
     if (st != PSA_SUCCESS) return ESP_FAIL;
     *sig_len = out_len;
     return ESP_OK;
