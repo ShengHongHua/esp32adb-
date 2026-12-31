@@ -221,6 +221,29 @@ static esp_err_t adb_recv_msg(adb_msg_header_t *hdr, uint8_t *data, size_t data_
     return ESP_OK;
 }
 
+/* 等待指定本地流的 A_OKAY。期间遇到其他流的 WRTE/CLSE 按协议处理/丢弃，
+   避免上一条超时命令残留的消息把当前命令的握手打乱。 */
+static esp_err_t adb_wait_okay(uint32_t lid, adb_msg_header_t *out, int timeout_ms) {
+    adb_msg_header_t r; size_t rl = 0;
+    int64_t deadline = (int64_t)esp_log_timestamp() + timeout_ms;
+    while (1) {
+        int64_t remain = deadline - (int64_t)esp_log_timestamp();
+        if (remain <= 0) return ESP_ERR_TIMEOUT;
+        if (adb_recv_msg(&r, NULL, 0, &rl, (int)remain) != ESP_OK) return ESP_FAIL;
+        if (r.command == A_OKAY && r.arg1 == lid) { if (out) *out = r; return ESP_OK; }
+        if (r.command == A_WRTE) {
+            ESP_LOGW(TAG, "stale WRTE while waiting OKAY (stream=%u my=%u len=%u)", (unsigned)r.arg1, (unsigned)lid, (unsigned)r.data_length);
+            adb_send_msg(A_OKAY, r.arg1, r.arg0, NULL, 0);
+            continue;
+        }
+        if (r.command == A_CLSE) {
+            if (r.arg1 == lid) return ESP_FAIL;
+            continue;
+        }
+        ESP_LOGW(TAG, "unexpected cmd=0x%08x while waiting OKAY lid=%u", (unsigned)r.command, (unsigned)lid);
+    }
+}
+
 static esp_err_t adb_do_auth(const uint8_t *token, size_t token_len) {
     uint8_t signature[256]; size_t sig_len = 0;
     adb_msg_header_t resp; size_t resp_len = 0;
@@ -308,8 +331,7 @@ esp_err_t adb_host_send_command(const char *shell_cmd) {
     if (err != ESP_OK) return err;
 
     adb_msg_header_t resp; size_t resp_len = 0;
-    if (adb_recv_msg(&resp, NULL, 0, &resp_len, 5000) != ESP_OK) return ESP_FAIL;
-    if (resp.command != A_OKAY) return ESP_FAIL;
+    if (adb_wait_okay(lid, &resp, 15000) != ESP_OK) return ESP_FAIL;
     rid = resp.arg0;
 
     uint8_t *output = heap_caps_malloc(ADB_MAXDATA + 1, MALLOC_CAP_SPIRAM);
@@ -317,14 +339,17 @@ esp_err_t adb_host_send_command(const char *shell_cmd) {
     if (!output) { ESP_LOGE(TAG, "capture buffer alloc failed (%u B)", (unsigned)(ADB_MAXDATA + 1)); return ESP_ERR_NO_MEM; }
     while (1) {
         size_t out_len = 0;
-        if (adb_recv_msg(&resp, output, ADB_MAXDATA, &out_len, 3000) != ESP_OK) break;
+        if (adb_recv_msg(&resp, output, ADB_MAXDATA, &out_len, 60000) != ESP_OK) break;
         if (resp.command == A_WRTE) {
+            if (resp.arg1 != lid) { adb_send_msg(A_OKAY, resp.arg1, resp.arg0, NULL, 0); continue; }
             if (out_len > 0) { output[out_len] = 0; ESP_LOGI(TAG, "OUT: %s", output); }
             adb_send_msg(A_OKAY, lid, resp.arg0, NULL, 0);
         } else if (resp.command == A_CLSE) {
+            if (resp.arg1 != lid) continue;
             adb_send_msg(A_CLSE, lid, resp.arg0, NULL, 0); break;
         }
     }
+    (void)rid;
     free(output); return ESP_OK;
 }
 
@@ -338,8 +363,7 @@ esp_err_t adb_host_send_command_fast(const char *shell_cmd) {
     esp_err_t err = adb_send_msg(A_OPEN, lid, 0, service, strlen(service) + 1); free(service);
     if (err != ESP_OK) return err;
     adb_msg_header_t resp; size_t resp_len = 0;
-    if (adb_recv_msg(&resp, NULL, 0, &resp_len, 5000) != ESP_OK) return ESP_FAIL;
-    if (resp.command != A_OKAY) return ESP_FAIL;
+    if (adb_wait_okay(lid, &resp, 15000) != ESP_OK) return ESP_FAIL;
     /* 命令已被手机端接受，视为发送成功。后续输出/关闭由 adbd 自行处理，不再阻塞等待。 */
     return ESP_OK;
 }
@@ -354,17 +378,22 @@ esp_err_t adb_host_exec_cmd_capture(const char *cmd, char *out, size_t max_len) 
     if (err != ESP_OK) return err;
 
     adb_msg_header_t resp; size_t resp_len = 0;
-    if (adb_recv_msg(&resp, NULL, 0, &resp_len, 5000) != ESP_OK) return ESP_FAIL;
-    if (resp.command != A_OKAY) return ESP_FAIL;
+    if (adb_wait_okay(lid, &resp, 15000) != ESP_OK) return ESP_FAIL;
+    uint32_t rid = resp.arg0;
 
     /* 【修复】buffer 从 4096 扩到 ADB_MAXDATA，优先用 PSRAM */
     uint8_t *output = heap_caps_malloc(ADB_MAXDATA + 1, MALLOC_CAP_SPIRAM);
     if (!output) output = malloc(ADB_MAXDATA + 1);
-    if (!output) return ESP_ERR_NO_MEM;
+    if (!output) { ESP_LOGE(TAG, "capture buffer alloc failed (%u B)", (unsigned)(ADB_MAXDATA + 1)); return ESP_ERR_NO_MEM; }
     while (1) {
         size_t out_len = 0;
-        if (adb_recv_msg(&resp, output, ADB_MAXDATA, &out_len, 3000) != ESP_OK) break;
+        if (adb_recv_msg(&resp, output, ADB_MAXDATA, &out_len, 60000) != ESP_OK) {
+            ESP_LOGW(TAG, "capture: timeout/error waiting for data/CLSE (lid=%u), closing stream", (unsigned)lid);
+            adb_send_msg(A_CLSE, lid, rid, NULL, 0);
+            break;
+        }
         if (resp.command == A_WRTE) {
+            if (resp.arg1 != lid) { adb_send_msg(A_OKAY, resp.arg1, resp.arg0, NULL, 0); continue; }
             if (out_len > 0) {
                 output[out_len] = 0;
                 if (out && max_len) {
@@ -376,6 +405,7 @@ esp_err_t adb_host_exec_cmd_capture(const char *cmd, char *out, size_t max_len) 
             }
             adb_send_msg(A_OKAY, lid, resp.arg0, NULL, 0);
         } else if (resp.command == A_CLSE) {
+            if (resp.arg1 != lid) continue;
             adb_send_msg(A_CLSE, lid, resp.arg0, NULL, 0); break;
         }
     }
@@ -392,19 +422,20 @@ esp_err_t adb_host_exec_cmd_stream(const char *cmd, adb_shell_chunk_cb_t cb, voi
     if (err != ESP_OK) return err;
 
     adb_msg_header_t resp; size_t resp_len = 0;
-    if (adb_recv_msg(&resp, NULL, 0, &resp_len, 5000) != ESP_OK) return ESP_FAIL;
-    if (resp.command != A_OKAY) return ESP_FAIL;
+    if (adb_wait_okay(lid, &resp, 15000) != ESP_OK) return ESP_FAIL;
 
     uint8_t *chunk = heap_caps_malloc(ADB_MAXDATA, MALLOC_CAP_SPIRAM);
     if (!chunk) chunk = malloc(ADB_MAXDATA);
     if (!chunk) { ESP_LOGE(TAG, "stream chunk alloc failed (%u B)", (unsigned)ADB_MAXDATA); return ESP_ERR_NO_MEM; }
     while (1) {
         size_t chunk_len = 0;
-        if (adb_recv_msg(&resp, chunk, ADB_MAXDATA, &chunk_len, 10000) != ESP_OK) break;
+        if (adb_recv_msg(&resp, chunk, ADB_MAXDATA, &chunk_len, 60000) != ESP_OK) break;
         if (resp.command == A_WRTE) {
+            if (resp.arg1 != lid) { adb_send_msg(A_OKAY, resp.arg1, resp.arg0, NULL, 0); continue; }
             if (chunk_len > 0 && cb) cb(chunk, chunk_len, ctx);
             adb_send_msg(A_OKAY, lid, resp.arg0, NULL, 0);
         } else if (resp.command == A_CLSE) {
+            if (resp.arg1 != lid) continue;
             adb_send_msg(A_CLSE, lid, resp.arg0, NULL, 0); break;
         }
     }
@@ -420,9 +451,8 @@ esp_err_t adb_host_tcpip(int port) {
     if (err != ESP_OK) return err;
 
     adb_msg_header_t resp; size_t resp_len = 0;
-    if (adb_recv_msg(&resp, NULL, 0, &resp_len, 5000) != ESP_OK) return ESP_FAIL;
-    if (resp.command == A_OKAY) { adb_send_msg(A_CLSE, lid, resp.arg0, NULL, 0); return ESP_OK; }
-    return ESP_FAIL;
+    if (adb_wait_okay(lid, &resp, 15000) != ESP_OK) return ESP_FAIL;
+    adb_send_msg(A_CLSE, lid, resp.arg0, NULL, 0); return ESP_OK;
 }
 
 /* 【关闭端口修复】adbd 的 tcpip: 服务只接受非零端口，发 tcpip:0 会被拒绝。
@@ -437,13 +467,10 @@ esp_err_t adb_host_usb_mode(void) {
     if (err != ESP_OK) return err;
 
     adb_msg_header_t resp; size_t resp_len = 0;
-    if (adb_recv_msg(&resp, NULL, 0, &resp_len, 5000) != ESP_OK) {
-        /* adbd 收到 usb: 后可能直接断开而不回复任何消息，这也算成功 */
-        return ESP_OK;
-    }
-    if (resp.command == A_OKAY) { adb_send_msg(A_CLSE, lid, resp.arg0, NULL, 0); return ESP_OK; }
-    if (resp.command == A_CLSE) { return ESP_OK; } /* adbd 直接关闭流表示已接受切换 */
-    return ESP_FAIL;
+    esp_err_t werr = adb_wait_okay(lid, &resp, 15000);
+    if (werr == ESP_OK) adb_send_msg(A_CLSE, lid, resp.arg0, NULL, 0);
+    /* adbd 收到 usb: 后可能直接断开/超时而不回复任何消息，仍视为切换已被接受 */
+    return ESP_OK;
 }
 
 /* 【v60-隔离id】get_ip用局部lid，直传接口调用不污染全局流 */
@@ -454,15 +481,16 @@ esp_err_t adb_host_get_ip(char *ip_out, size_t max_len) {
     esp_err_t err = adb_send_msg(A_OPEN, lid, 0, service, strlen(service) + 1); free(service);
     if (err != ESP_OK) return err;
 
-    adb_msg_header_t resp; size_t resp_len = 0;
-    if (adb_recv_msg(&resp, NULL, 0, &resp_len, 5000) != ESP_OK) return ESP_FAIL;
-    if (resp.command != A_OKAY) return ESP_FAIL;
+    adb_msg_header_t resp;
+    if (adb_wait_okay(lid, &resp, 15000) != ESP_OK) return ESP_FAIL;
 
     uint8_t *output = malloc(4097); bool found = false;
+    if (!output) return ESP_ERR_NO_MEM;
     while (1) {
         size_t out_len = 0;
-        if (adb_recv_msg(&resp, output, 4096, &out_len, 2000) != ESP_OK) break;
+        if (adb_recv_msg(&resp, output, 4096, &out_len, 15000) != ESP_OK) break;
         if (resp.command == A_WRTE) {
+            if (resp.arg1 != lid) { adb_send_msg(A_OKAY, resp.arg1, resp.arg0, NULL, 0); continue; }
             if (out_len > 0) {
                 output[out_len] = 0;
                 char *src_ptr = strstr((char*)output, "inet ");
@@ -477,6 +505,7 @@ esp_err_t adb_host_get_ip(char *ip_out, size_t max_len) {
             }
             adb_send_msg(A_OKAY, lid, resp.arg0, NULL, 0);
         } else if (resp.command == A_CLSE) {
+            if (resp.arg1 != lid) continue;
             adb_send_msg(A_CLSE, lid, resp.arg0, NULL, 0); break;
         }
     }
@@ -641,15 +670,16 @@ esp_err_t adb_host_get_serial(char *sn_out, size_t max_len) {
     free(service);
     if (err != ESP_OK) return err;
 
-    adb_msg_header_t resp; size_t resp_len = 0;
-    if (adb_recv_msg(&resp, NULL, 0, &resp_len, 5000) != ESP_OK) return ESP_FAIL;
-    if (resp.command != A_OKAY) return ESP_FAIL;
+    adb_msg_header_t resp;
+    if (adb_wait_okay(lid, &resp, 15000) != ESP_OK) return ESP_FAIL;
 
     uint8_t *output = malloc(4097); bool found = false;
+    if (!output) return ESP_ERR_NO_MEM;
     while (1) {
         size_t out_len = 0;
-        if (adb_recv_msg(&resp, output, 4096, &out_len, 2000) != ESP_OK) break;
+        if (adb_recv_msg(&resp, output, 4096, &out_len, 15000) != ESP_OK) break;
         if (resp.command == A_WRTE) {
+            if (resp.arg1 != lid) { adb_send_msg(A_OKAY, resp.arg1, resp.arg0, NULL, 0); continue; }
             if (out_len > 0) {
                 output[out_len] = 0;
                 // 过滤掉回车换行
@@ -663,6 +693,7 @@ esp_err_t adb_host_get_serial(char *sn_out, size_t max_len) {
             }
             adb_send_msg(A_OKAY, lid, resp.arg0, NULL, 0);
         } else if (resp.command == A_CLSE) {
+            if (resp.arg1 != lid) continue;
             adb_send_msg(A_CLSE, lid, resp.arg0, NULL, 0); break;
         }
     }
@@ -696,8 +727,7 @@ esp_err_t adb_host_sync_open(void) {
 
     adb_msg_header_t resp;
     size_t resp_len = 0;
-    if (adb_recv_msg(&resp, NULL, 0, &resp_len, 5000) != ESP_OK) return ESP_FAIL;
-    if (resp.command != A_OKAY) return ESP_FAIL;
+    if (adb_wait_okay(s_sync_local_id, &resp, 15000) != ESP_OK) return ESP_FAIL;
     s_sync_remote_id = resp.arg0;
     return ESP_OK;
 }
@@ -731,12 +761,14 @@ esp_err_t adb_host_sync_write(const uint8_t *data, size_t len) {
             int remain = (int)(ack_deadline - (int64_t)esp_log_timestamp());
             if (remain <= 0) return ESP_FAIL;
             if (adb_recv_msg(&resp, NULL, 0, &resp_len, remain) != ESP_OK) return ESP_FAIL;
-            if (resp.command == A_OKAY) {
+            if (resp.command == A_OKAY && resp.arg1 == s_sync_local_id) {
                 got_okay = true;
             } else if (resp.command == A_WRTE) {
                 adb_send_msg(A_OKAY, resp.arg1, resp.arg0, NULL, 0); /* 别的流的数据，回ACK跳过 */
+            } else if (resp.command == A_CLSE && resp.arg1 == s_sync_local_id) {
+                return ESP_FAIL;
             }
-            /* CLSE等其他消息忽略，继续等本chunk的OKAY */
+            /* 其他流的 ACK/CLSE 忽略，继续等本chunk的OKAY */
         }
         offset += chunk;
     }
@@ -760,10 +792,15 @@ int adb_host_sync_read(uint8_t *buf, size_t max_len, int timeout_ms) {
         esp_err_t err = adb_recv_msg(&resp, s_sync_rx_buf, ADB_MAXDATA, &actual, remain);
         if (err != ESP_OK) return -1;
         if (resp.command == A_WRTE) {
+            if (resp.arg1 != s_sync_local_id) {
+                adb_send_msg(A_OKAY, resp.arg1, resp.arg0, NULL, 0);
+                continue;
+            }
             /* 回 ACK */
             adb_send_msg(A_OKAY, s_sync_local_id, resp.arg0, NULL, 0);
             s_sync_rx_len = actual;
         } else if (resp.command == A_CLSE) {
+            if (resp.arg1 != s_sync_local_id) continue;
             adb_send_msg(A_CLSE, s_sync_local_id, resp.arg0, NULL, 0);
             return 0; /* EOF */
         }

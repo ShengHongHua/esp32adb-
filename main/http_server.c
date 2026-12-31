@@ -736,12 +736,13 @@ static esp_err_t api_phone_srv_upload_handler(httpd_req_t *req) {
         failed = true;
     } else {
         int remain = (int)req->content_len;
+        int total_sent = 0;
         while (!failed && remain > 0) {
             int want = remain > 4096 ? 4096 : remain;
             int r = httpd_req_recv(req, (char *)rbuf, want);
-            if (r <= 0) { failed = true; break; }
-            if (adb_sync_push_write(rbuf, (size_t)r) != ESP_OK) { failed = true; break; }
-            remain -= r;
+            if (r <= 0) { ESP_LOGW(TAG, "proxy upload: httpd_req_recv failed r=%d remain=%d sent=%d", r, remain, total_sent); failed = true; break; }
+            if (adb_sync_push_write(rbuf, (size_t)r) != ESP_OK) { ESP_LOGW(TAG, "proxy upload: sync_push_write failed at sent=%d remain=%d", total_sent, remain); failed = true; break; }
+            total_sent += r; remain -= r;
         }
         esp_err_t upc = adb_sync_push_close();
         ESP_LOGI(TAG, "proxy upload: done failed=%d push_close rc=%d", (int)failed, (int)upc);

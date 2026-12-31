@@ -176,6 +176,7 @@ esp_err_t file_server_start(void) {
     httpd_handle_t server = NULL;
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = FILE_SRV_PORT;
+    config.ctrl_port = 32769; /* 不能和 80 端口 httpd 的默认 ctrl_port=32768 冲突 */
     config.core_id = 0;
     config.recv_wait_timeout = 300;
     config.send_wait_timeout = 300;
