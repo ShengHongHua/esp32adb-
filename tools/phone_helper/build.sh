@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 rm -rf build/classes build/dex build/*.apk
 mkdir -p build/classes build/dex
 "$JDK/bin/javac" -source 8 -target 8 -Xlint:-options -encoding UTF-8 -classpath "$AJ" -d build/classes $(find src -name '*.java')
-"$BT/aapt2" link -o build/unsigned.apk --manifest AndroidManifest.xml -I "$AJ" --min-sdk-26 --target-sdk-version 31
+"$BT/aapt2" link -o build/unsigned.apk --manifest AndroidManifest.xml -I "$AJ" -A assets --min-sdk-26 --target-sdk-version 31
 "$BT/d8" --lib "$AJ" --min-api 26 --output build/dex build/classes/com/esp32adb/filesrv/*.class
 (cd build/dex && zip -q -u ../unsigned.apk classes.dex)
 "$BT/zipalign" -f 4 build/unsigned.apk build/aligned.apk

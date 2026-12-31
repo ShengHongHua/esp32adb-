@@ -66,6 +66,10 @@ public class FileSrvService extends Service {
         dir = getExternalFilesDir("adb_srv");
         if (dir == null) dir = new File(getFilesDir(), "adb_srv");
         if (!dir.exists()) dir.mkdirs();
+        try {
+            File[] stale = dir.listFiles();
+            if (stale != null) for (File f : stale) if (f.isFile() && f.getName().toLowerCase().endsWith(".apk")) f.delete();
+        } catch (Throwable ignored) {}
         startForeground(1, buildNotification());
         running = true;
         new Thread(this::acceptLoop, "fs-accept").start();
@@ -408,7 +412,7 @@ public class FileSrvService extends Service {
         String target = "/data/local/tmp/adb_srv/" + name;
         String script = "mkdir -p /data/local/tmp/adb_srv; cp " + AdbLocal.quote(apk.getAbsolutePath()) + " " + AdbLocal.quote(target) + " 2>&1; "
                 + "echo installing > " + AdbLocal.quote(stageF.getAbsolutePath()) + "; chmod 644 " + AdbLocal.quote(stageF.getAbsolutePath()) + " 2>/dev/null; "
-                + "pm install -r " + AdbLocal.quote(target) + " 2>&1; rc=$?; rm -f " + AdbLocal.quote(target) + "; "
+                + "pm install -r " + AdbLocal.quote(target) + " 2>&1; rc=$?; rm -f " + AdbLocal.quote(target) + " " + AdbLocal.quote(apk.getAbsolutePath()) + "; "
                 + "echo done > " + AdbLocal.quote(stageF.getAbsolutePath()) + "; chmod 644 " + AdbLocal.quote(stageF.getAbsolutePath()) + " 2>/dev/null; echo INSTALL_RC=$rc";
         try {
             daemonExec("BG " + script, 20000);
@@ -453,34 +457,16 @@ public class FileSrvService extends Service {
     }
 
     private String buildHtml() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>")
-          .append("<title>ADB 文件管理</title><style>body{font-family:sans-serif;padding:12px}input{max-width:95%}li,div.row{margin:5px 0}a{word-break:break-all}button{padding:4px 10px}pre{white-space:pre-wrap;background:#f4f4f4;padding:8px}</style></head><body>")
-          .append("<h2>ADB 文件管理</h2>")
-          .append("<div><button onclick='upDir()'>上级</button> <input id='path' size='36'> <button onclick='load(v(\"path\"))'>打开</button> <button onclick='load(dir)'>刷新</button></div>")
-          .append("<div id='list'>加载中...</div>")
-          .append("<div>上传到当前目录: <input type='file' id='upf' onchange='uploadFile()'></div>")
-          .append("<div>移动文件: <input id='mvFrom' placeholder='/sdcard/a' size='28'> → <input id='mvTo' placeholder='/sdcard/b' size='28'> <button onclick='moveFile()'>移动</button></div>")
-          .append("<div>安装 APK: <input type='file' id='apkf' accept='.apk' onchange='installApk()'></div>")
-          .append("<pre id='msg'>就绪</pre>")
-          .append("<script>")
-          .append("function qs(n){var m=new RegExp('[?&]'+n+'=([^&]*)').exec(location.search);return m?decodeURIComponent(m[1]):'';}")
-          .append("var KEY=qs('k'),ESP=qs('esp'),dir='/sdcard';")
-          .append("function v(id){return document.getElementById(id).value;}")
-          .append("function msg(t){document.getElementById('msg').textContent=t;}")
-          .append("function pollKey(){if(!ESP)return Promise.resolve();return fetch('http://'+ESP+'/api/helper/key').then(function(r){return r.json();}).then(function(d){if(d&&d.key)KEY=d.key;}).catch(function(){});}")
-          .append("function withKey(url,opt){var sep=url.indexOf('?')>=0?'&':'?';var u=url+sep+'k='+encodeURIComponent(KEY);return fetch(u,opt).then(function(r){if(r.status===403){return pollKey().then(function(){return fetch(url+sep+'k='+encodeURIComponent(KEY),opt);});}return r;});}")
-          .append("function load(p){if(!p)p='/';p=('/'+p).replace(/\\/+/g,'/');if(p.length>1)p=p.replace(/\\/$/,'');dir=p;document.getElementById('path').value=p;")
-          .append("withKey('/ls?path='+encodeURIComponent(p)).then(function(r){return r.json();}).then(function(d){if(!d.ok){msg('列表失败: '+(d.msg||''));return;}var c=document.getElementById('list');c.innerHTML='';d.entries.forEach(function(e){var isd=e[e.length-1]==='/';var nm=isd?e.substring(0,e.length-1):e;var a=document.createElement('a');a.href='#';a.textContent=isd?('📁 '+nm):('📄 '+nm);a.onclick=function(){var full=(dir==='/'?'':dir)+'/'+nm;if(isd)load(full);else download(full);return false;};var row=document.createElement('div');row.className='row';row.appendChild(a);c.appendChild(row);});}).catch(function(e){msg('列表失败: '+e);});}")
-          .append("function upDir(){if(dir==='/'||!dir)return;var i=dir.lastIndexOf('/');load(i<=0?'/':dir.substring(0,i));}")
-          .append("function download(p){var a=document.createElement('a');a.href='/download?path='+encodeURIComponent(p)+'&k='+encodeURIComponent(KEY);a.download='';document.body.appendChild(a);a.click();setTimeout(function(){a.remove();},1000);}")
-          .append("function uploadFile(){var f=document.getElementById('upf').files[0];if(!f)return;var t=(dir==='/'?'':dir)+'/'+f.name;msg('上传中 '+t);withKey('/uploadpath?path='+encodeURIComponent(t),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f}).then(function(r){return r.json();}).then(function(d){msg(d.ok?'上传成功':'上传失败 '+(d.msg||''));document.getElementById('upf').value='';load(dir);}).catch(function(e){msg('上传失败 '+e);});}")
-          .append("function moveFile(){var a=v('mvFrom').trim(),b=v('mvTo').trim();if(!a||!b){msg('请填写源和目标路径');return;}msg('移动中...');withKey('/move?from='+encodeURIComponent(a)+'&to='+encodeURIComponent(b)).then(function(r){return r.json();}).then(function(d){msg(d.ok?'移动成功':'移动失败 '+(d.msg||''));load(dir);}).catch(function(e){msg('移动失败 '+e);});}")
-          .append("function installApk(){var f=document.getElementById('apkf').files[0];if(!f)return;var nm=f.name.replace(/[^A-Za-z0-9._-]/g,'_');msg('上传并安装 '+nm+'...');withKey('/upload?name='+encodeURIComponent(nm),{method:'POST',headers:{'Content-Type':'text/plain'},body:f}).then(function(r){return r.json();}).then(function(d){if(!d.ok)throw new Error(d.msg||'upload failed');return withKey('/install?name='+encodeURIComponent(nm));}).then(function(r){return r.json();}).then(function(d){msg((d.ok?'安装成功: ':'安装失败: ')+(d.result||d.msg||''));}).catch(function(e){msg('安装失败 '+e);});}")
-          .append("setInterval(pollKey,5000);")
-          .append("load('/sdcard');")
-          .append("</script></body></html>");
-        return sb.toString();
+        try {
+            InputStream is = getAssets().open("fileui.html");
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] b = new byte[8192]; int r;
+            while ((r = is.read(b)) > 0) bos.write(b, 0, r);
+            is.close();
+            return bos.toString("UTF-8");
+        } catch (Throwable t) {
+            return "<!doctype html><meta charset='utf-8'><body style='background:#0a0f1e;color:#e8eefc;font-family:sans-serif;padding:24px'><h2>ADB 文件管理</h2><p>界面资源加载失败，请查看 helper.log。</p></body>";
+        }
     }
 
     private void handle(Socket s) {
@@ -524,13 +510,24 @@ public class FileSrvService extends Service {
             if (path.equals("/ls")) {
                 String p = queryParam(query, "path"); if (p == null || p.isEmpty()) p = "/";
                 try {
-                    String o = sh("if [ -d " + AdbLocal.quote(p) + " ]; then ls -1pa " + AdbLocal.quote(p) + "; else echo __NOTDIR__; fi");
+                    String o = sh("if [ -d " + AdbLocal.quote(p) + " ]; then ls -la " + AdbLocal.quote(p) + "/.; else echo __NOTDIR__; fi");
                     if (o.contains("__NOTDIR__")) { respondJson(out, "404 Not Found", "{\"ok\":false,\"msg\":\"not a directory\"}"); return; }
                     StringBuilder sb = new StringBuilder("{\"ok\":true,\"entries\":[");
                     boolean first = true;
                     for (String ln : o.split("\n")) {
-                        if (ln.isEmpty() || ln.equals("./") || ln.equals("../") || ln.equals(".") || ln.equals("..") || ln.startsWith("RC=")) continue;
-                        if (!first) sb.append(','); first = false; sb.append('"').append(esc(ln)).append('"');
+                        ln = ln.trim();
+                        if (ln.isEmpty() || ln.startsWith("total") || ln.startsWith("RC=")) continue;
+                        char c0 = ln.charAt(0);
+                        if (!(c0 == 'd' || c0 == '-' || c0 == 'l')) continue;
+                        String[] f = ln.split("\\s+", 8);
+                        if (f.length < 8) continue;
+                        String name = f[7];
+                        int arrow = name.indexOf(" -> "); if (arrow >= 0) name = name.substring(0, arrow);
+                        if (name.equals(".") || name.equals("..")) continue;
+                        boolean isDir = f[0].startsWith("d");
+                        long size = 0; try { size = Long.parseLong(f[4]); } catch (Throwable ignored) {}
+                        if (!first) sb.append(','); first = false;
+                        sb.append("{\"name\":\"").append(esc(name)).append("\",\"dir\":").append(isDir).append(",\"size\":").append(size).append('}');
                     }
                     sb.append("]}");
                     respondJson(out, "200 OK", sb.toString());
