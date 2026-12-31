@@ -8,6 +8,8 @@
 #include "adb_sync.h"
 #include "lan_scan.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "fs_key.h"      /* 【v66】文件服务器密钥 */
 #include "file_server.h" /* 【v66】文件服务器复活接口 */
 #include "nvs_flash.h"
@@ -523,7 +525,16 @@ esp_err_t http_server_start(void) {
     /* 【v62】上传100MB APK需要较长recv超时，默认5秒不够 */
     config.recv_wait_timeout = 120;
     config.send_wait_timeout = 120;
-    if (httpd_start(&server, &config) != ESP_OK) return ESP_FAIL;
+    /* 【配置页修复】httpd 建 ctrl socket 在启动早期可能报 112 (EHOSTDOWN)：
+       WiFi/lwIP 栈还没完全就绪。带重试（最多3次，每次间隔1秒），
+       覆盖启动早期窗口，避免配置页永远拒绝连接。 */
+    esp_err_t start_err = httpd_start(&server, &config);
+    for (int retry = 0; retry < 3 && start_err != ESP_OK; retry++) {
+        ESP_LOGW("http_srv", "httpd_start failed (%s), retry %d/3...", esp_err_to_name(start_err), retry + 1);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        start_err = httpd_start(&server, &config);
+    }
+    if (start_err != ESP_OK) { ESP_LOGE("http_srv", "httpd_start failed after retries: %s", esp_err_to_name(start_err)); return ESP_FAIL; }
     
     httpd_uri_t u_root = { .uri="/", .method=HTTP_GET, .handler=root_get_handler };
     httpd_uri_t u_scan = { .uri="/scan", .method=HTTP_GET, .handler=scan_get_handler };

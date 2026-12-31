@@ -77,7 +77,8 @@ static esp_err_t usb_bulk_send_zlp(void) {
     xfer->callback = bulk_transfer_cb; xfer->context = ctx; xfer->timeout_ms = 1000;
     esp_err_t err = usb_host_transfer_submit(xfer);
     if (err == ESP_OK) {
-        if (xSemaphoreTake(ctx->done, pdMS_TO_TICKS(1500)) != pdTRUE) { xfer_ctx_free(ctx); usb_host_transfer_free(xfer); return ESP_ERR_TIMEOUT; }
+        /* 【有线修复】同 send/recv：超时不释放 transfer，避免 hcd_urb_dequeue assert */
+        if (xSemaphoreTake(ctx->done, pdMS_TO_TICKS(1500)) != pdTRUE) { ESP_LOGW(TAG, "USB zlp xfer timeout, leak to avoid UAF"); return ESP_ERR_TIMEOUT; }
         if (ctx->status != USB_TRANSFER_STATUS_COMPLETED) err = ESP_FAIL;
     }
     xfer_ctx_free(ctx); usb_host_transfer_free(xfer);
@@ -98,8 +99,8 @@ static esp_err_t usb_bulk_send(const uint8_t *data, size_t len) {
     xfer->callback = bulk_transfer_cb; xfer->context = ctx; xfer->timeout_ms = 5000;
     esp_err_t err = usb_host_transfer_submit(xfer);
     if (err == ESP_OK) {
-        // 【漏洞修复】超时路径原先直接 return，泄漏 transfer 与信号量，USB 反复超时会耗尽内存
-        if (xSemaphoreTake(ctx->done, pdMS_TO_TICKS(6000)) != pdTRUE) { xfer_ctx_free(ctx); usb_host_transfer_free(xfer); return ESP_ERR_TIMEOUT; }
+        // 【有线修复】超时不能 free transfer：URB 仍挂 HCD 管道，1.7.0 组件会 UAF assert 重启，整体泄漏
+        if (xSemaphoreTake(ctx->done, pdMS_TO_TICKS(6000)) != pdTRUE) { ESP_LOGW(TAG, "USB send xfer timeout, leak transfer+ctx to avoid UAF assert"); return ESP_ERR_TIMEOUT; }
         if (ctx->status != USB_TRANSFER_STATUS_COMPLETED) err = ESP_FAIL;
     }
     xfer_ctx_free(ctx); usb_host_transfer_free(xfer);
@@ -138,8 +139,8 @@ static esp_err_t usb_bulk_recv_exact(uint8_t *buf, size_t len, size_t *recv_tota
         xfer->callback = bulk_transfer_cb; xfer->context = ctx; xfer->timeout_ms = remain;
         esp_err_t err = usb_host_transfer_submit(xfer);
         if (err == ESP_OK) {
-            // 【漏洞修复】超时路径原先直接 return，泄漏 transfer 与信号量，USB 反复超时会耗尽内存
-            if (xSemaphoreTake(ctx->done, pdMS_TO_TICKS(remain + 500)) != pdTRUE) { xfer_ctx_free(ctx); usb_host_transfer_free(xfer); *recv_total = got; return ESP_ERR_TIMEOUT; }
+            // 【有线修复】超时不能 free transfer（URB 仍挂 HCD 管道，1.7.0 组件会 UAF assert 重启），整体泄漏
+            if (xSemaphoreTake(ctx->done, pdMS_TO_TICKS(remain + 500)) != pdTRUE) { ESP_LOGW(TAG, "USB recv xfer timeout, leak transfer+ctx to avoid UAF assert"); *recv_total = got; return ESP_ERR_TIMEOUT; }
             if (ctx->status != USB_TRANSFER_STATUS_COMPLETED) err = ESP_FAIL;
         }
         size_t n = ctx->actual;
