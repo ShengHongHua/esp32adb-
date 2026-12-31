@@ -22,6 +22,9 @@ static const char *TAG = "adb_crypto";
 #define ADB_N_WORDS     (ADB_N_BYTES / 4)
 #define ADB_PUBKEY_LEN  (8 + 2 * ADB_N_BYTES + 4)
 #define ADB_SIG_ALG     PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_SHA_1)
+/* RSA-2048 私钥 DER（PKCS#1/PKCS#8）长度范围，用于拒绝缺失/截断/位数不对的 NVS 密钥 */
+#define ADB_KEY_DER_MIN 1100
+#define ADB_KEY_DER_MAX 1400
 
 static mbedtls_svc_key_id_t s_key_id = MBEDTLS_SVC_KEY_ID_INIT;
 static bool s_key_ready = false;
@@ -92,6 +95,15 @@ static void fill_key_attrs(psa_key_attributes_t *attr, bool with_bits)
     if (with_bits) psa_set_key_bits(attr, ADB_KEY_BITS);
 }
 
+static bool key_id_is_rsa2048(mbedtls_svc_key_id_t id)
+{
+    psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
+    if (psa_get_key_attributes(id, &a) != PSA_SUCCESS) return false;
+    bool ok = (psa_get_key_bits(&a) == ADB_KEY_BITS);
+    psa_reset_key_attributes(&a);
+    return ok;
+}
+
 esp_err_t adb_crypto_init(void)
 {
     if (s_key_ready) return ESP_OK;
@@ -104,23 +116,33 @@ esp_err_t adb_crypto_init(void)
     bool loaded = false;
 
     if (nvs_open("adb_key", NVS_READONLY, &nvs) == ESP_OK) {
-        if (nvs_get_blob(nvs, "rsa_key", NULL, &der_len) == ESP_OK && der_len > 0) {
+        if (nvs_get_blob(nvs, "rsa_key", NULL, &der_len) == ESP_OK &&
+            der_len >= ADB_KEY_DER_MIN && der_len <= ADB_KEY_DER_MAX) {
             der = malloc(der_len);
             if (der && nvs_get_blob(nvs, "rsa_key", der, &der_len) == ESP_OK) {
                 psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
                 fill_key_attrs(&attr, false);
-                st = psa_import_key(&attr, der, der_len, &s_key_id);
-                if (st == PSA_SUCCESS) loaded = true;
-                else {
+                mbedtls_svc_key_id_t tmp = MBEDTLS_SVC_KEY_ID_INIT;
+                st = psa_import_key(&attr, der, der_len, &tmp);
+                if (st == PSA_SUCCESS) {
+                    if (key_id_is_rsa2048(tmp)) { s_key_id = tmp; loaded = true; }
+                    else psa_destroy_key(tmp);
+                }
+                if (!loaded) {
                     mbedtls_pk_context pk; mbedtls_pk_init(&pk);
                     if (mbedtls_pk_parse_key(&pk, der, der_len, NULL, 0) == 0) {
                         psa_key_attributes_t a2 = PSA_KEY_ATTRIBUTES_INIT;
                         fill_key_attrs(&a2, false);
-                        if (mbedtls_pk_import_into_psa(&pk, &a2, &s_key_id) == 0) loaded = true;
+                        mbedtls_svc_key_id_t tmp2 = MBEDTLS_SVC_KEY_ID_INIT;
+                        if (mbedtls_pk_import_into_psa(&pk, &a2, &tmp2) == 0) {
+                            if (key_id_is_rsa2048(tmp2)) { s_key_id = tmp2; loaded = true; }
+                            else psa_destroy_key(tmp2);
+                        }
                     }
                     mbedtls_pk_free(&pk);
                 }
                 if (loaded) ESP_LOGI(TAG, "RSA key loaded from NVS (%u B)", (unsigned)der_len);
+                else ESP_LOGW(TAG, "NVS key invalid (len=%u B, not RSA-2048), regenerating", (unsigned)der_len);
             }
         }
         nvs_close(nvs);
@@ -148,6 +170,50 @@ esp_err_t adb_crypto_init(void)
     }
     s_key_ready = true;
     return ESP_OK;
+}
+
+/* 【密钥检查】NVS 中是否存在可导入、长度为 RSA-2048 且位数为 2048 的密钥。
+   启动时用它判断是否需要先走彩蛋流程重新生成密钥。 */
+bool adb_crypto_has_valid_key(void)
+{
+    if (s_key_ready) return true;
+    if (psa_crypto_init() != PSA_SUCCESS) return false;
+    nvs_handle_t nvs;
+    size_t der_len = 0;
+    uint8_t *der = NULL;
+    bool ok = false;
+    if (nvs_open("adb_key", NVS_READONLY, &nvs) == ESP_OK) {
+        if (nvs_get_blob(nvs, "rsa_key", NULL, &der_len) == ESP_OK &&
+            der_len >= ADB_KEY_DER_MIN && der_len <= ADB_KEY_DER_MAX) {
+            der = malloc(der_len);
+            if (der && nvs_get_blob(nvs, "rsa_key", der, &der_len) == ESP_OK) {
+                psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+                fill_key_attrs(&attr, false);
+                mbedtls_svc_key_id_t tmp = MBEDTLS_SVC_KEY_ID_INIT;
+                if (psa_import_key(&attr, der, der_len, &tmp) == PSA_SUCCESS) {
+                    ok = key_id_is_rsa2048(tmp);
+                    psa_destroy_key(tmp);
+                }
+                if (!ok) {
+                    mbedtls_pk_context pk; mbedtls_pk_init(&pk);
+                    if (mbedtls_pk_parse_key(&pk, der, der_len, NULL, 0) == 0) {
+                        psa_key_attributes_t a2 = PSA_KEY_ATTRIBUTES_INIT;
+                        fill_key_attrs(&a2, false);
+                        mbedtls_svc_key_id_t tmp2 = MBEDTLS_SVC_KEY_ID_INIT;
+                        if (mbedtls_pk_import_into_psa(&pk, &a2, &tmp2) == 0) {
+                            ok = key_id_is_rsa2048(tmp2);
+                            psa_destroy_key(tmp2);
+                        }
+                    }
+                    mbedtls_pk_free(&pk);
+                }
+            }
+        }
+        nvs_close(nvs);
+    }
+    if (!ok) ESP_LOGW(TAG, "no valid RSA-2048 key in NVS (len=%u)", (unsigned)der_len);
+    free(der);
+    return ok;
 }
 
 /* 【彩蛋】生成全新的 RSA 密钥并写入 NVS。

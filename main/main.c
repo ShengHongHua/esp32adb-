@@ -408,6 +408,7 @@ static volatile bool s_egg_anim_done = false;
 static volatile bool s_egg_key_done = false;
 static volatile bool s_egg_key_ok = false;
 static volatile bool s_egg_show_arrow = false;
+static volatile bool s_egg_apply_now = false;
 
 static void reset_egg_anim_task(void *arg) {
     (void)arg;
@@ -418,9 +419,59 @@ static void reset_egg_anim_task(void *arg) {
 
 static void reset_egg_key_task(void *arg) {
     (void)arg;
-    s_egg_key_ok = (adb_crypto_regenerate() == ESP_OK);
+    bool ok = (adb_crypto_regenerate() == ESP_OK);
+    if (ok && s_egg_apply_now) ok = (adb_crypto_init() == ESP_OK);
+    s_egg_key_ok = ok;
     s_egg_key_done = true;
     vTaskDelete(NULL);
+}
+
+/* 运行双核密钥生成彩蛋：
+   apply_now=true（启动阶段）生成后立即加载到运行期；false（重置密钥）重启后生效。
+   返回 true 表示新密钥已生成成功。 */
+static bool run_keygen_easter_egg(bool apply_now) {
+    s_egg_apply_now = apply_now;
+    s_egg_stop = false; s_egg_anim_done = false;
+    s_egg_key_done = false; s_egg_key_ok = false; s_egg_show_arrow = false;
+    ssd1306_clear();
+    ssd1306_draw_str(0, 0, "Generating key...");
+    ssd1306_update();
+    xTaskCreatePinnedToCore(reset_egg_anim_task, "egg_anim", 8192, NULL, 3, NULL, 0);
+    xTaskCreatePinnedToCore(reset_egg_key_task, "egg_key", 8192, NULL, 4, NULL, 1);
+
+    bool fallback_drawn = false;
+    while (1) {
+        if (s_egg_key_done) {
+            if (!s_egg_key_ok) { s_egg_stop = true; break; }
+            s_egg_show_arrow = true; /* 动画任务每帧右下角叠加箭头 */
+        }
+        if (s_egg_anim_done && !s_egg_key_done) {
+            /* 动画异常提前结束但密钥仍在计算：显示等待提示 */
+            static int tick = 0;
+            if ((tick++ % 6) == 0) {
+                ssd1306_clear();
+                ssd1306_draw_str(0, 0, "Generating key...");
+                ssd1306_update();
+            }
+        }
+        if (s_egg_anim_done && s_egg_key_done && s_egg_key_ok && !fallback_drawn) {
+            /* 动画异常结束但密钥成功：静态显示完成+箭头，等待长按 */
+            fallback_drawn = true;
+            ssd1306_clear();
+            ssd1306_draw_cn(0, 16, 0x5B8C); ssd1306_draw_cn(16, 16, 0x6210);
+            ssd1306_draw_back_arrow(0);
+            ssd1306_update();
+        }
+        if (btn_get_event() == BTN_EVT_LONG && s_egg_key_done) {
+            s_egg_stop = true;
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    /* 等动画任务退出（它退出时会清屏），再返回结果 */
+    s_egg_stop = true;
+    for (int i = 0; i < 500 && !s_egg_anim_done; i++) vTaskDelay(pdMS_TO_TICKS(20));
+    return s_egg_key_ok;
 }
 
 static void handle_reset_menu(void) {
@@ -434,47 +485,7 @@ static void handle_reset_menu(void) {
 
         if (s_reset_sel == 0) {
             /* 【彩蛋】进入后即双核并行：动画与密钥计算同时开始 */
-            s_egg_stop = false; s_egg_anim_done = false;
-            s_egg_key_done = false; s_egg_key_ok = false; s_egg_show_arrow = false;
-            ssd1306_clear();
-            ssd1306_draw_str(0, 0, "Generating key...");
-            ssd1306_update();
-            xTaskCreatePinnedToCore(reset_egg_anim_task, "egg_anim", 8192, NULL, 3, NULL, 0);
-            xTaskCreatePinnedToCore(reset_egg_key_task, "egg_key", 8192, NULL, 4, NULL, 1);
-
-            bool fallback_drawn = false;
-            while (1) {
-                if (s_egg_key_done) {
-                    if (!s_egg_key_ok) { s_egg_stop = true; break; }
-                    s_egg_show_arrow = true; /* 动画任务每帧右下角叠加箭头 */
-                }
-                if (s_egg_anim_done && !s_egg_key_done) {
-                    /* 动画异常提前结束但密钥仍在计算：显示等待提示 */
-                    static int tick = 0;
-                    if ((tick++ % 6) == 0) {
-                        ssd1306_clear();
-                        ssd1306_draw_str(0, 0, "Generating key...");
-                        ssd1306_update();
-                    }
-                }
-                if (s_egg_anim_done && s_egg_key_done && s_egg_key_ok && !fallback_drawn) {
-                    /* 动画异常结束但密钥成功：静态显示成功+箭头，等待长按 */
-                    fallback_drawn = true;
-                    ssd1306_clear();
-                    ssd1306_draw_cn(0, 16, 0x5B8C); ssd1306_draw_cn(16, 16, 0x6210);
-                    ssd1306_draw_back_arrow(0);
-                    ssd1306_update();
-                }
-                if (btn_get_event() == BTN_EVT_LONG && s_egg_key_done) {
-                    s_egg_stop = true;
-                    break;
-                }
-                vTaskDelay(pdMS_TO_TICKS(50));
-            }
-            /* 等动画任务退出（它退出时会清屏），再统一显示结果 */
-            s_egg_stop = true;
-            for (int i = 0; i < 500 && !s_egg_anim_done; i++) vTaskDelay(pdMS_TO_TICKS(20));
-            if (!s_egg_key_ok) {
+            if (!run_keygen_easter_egg(false)) {
                 ssd1306_clear();
                 ssd1306_draw_str(0, 0, "KEY GEN FAILED");
                 ssd1306_update();
@@ -736,6 +747,16 @@ static void fs_key_guard_task(void *arg) {
 
 void app_main(void) {
     esp_task_wdt_deinit(); nvs_cmd_init(); log_buffer_init(); syslog_init(); ssd1306_init(); btn_init();
+    /* 【彩蛋】没有密钥或密钥长度/位数不对：先双核生成密钥并播放动画，再继续启动 */
+    if (!adb_crypto_has_valid_key()) {
+        ESP_LOGW(TAG, "ADB key missing or invalid, generating key with easter egg before boot");
+        bool key_ok = run_keygen_easter_egg(true);
+        ssd1306_clear();
+        if (key_ok) { ssd1306_draw_cn(0, 16, 0x5B8C); ssd1306_draw_cn(16, 16, 0x6210); }
+        else ssd1306_draw_str(0, 0, "KEY GEN FAILED");
+        ssd1306_update();
+        vTaskDelay(pdMS_TO_TICKS(1200));
+    }
     /* 【v74】lwIP/网络栈必须先初始化：否则file_server_start调socket时
        tcpip线程的mbox未创建，直接assert崩溃（Invalid mbox）→反复重启→屏幕花屏。
        注意：这里不能调esp_event_loop_create_default()——wifi_init_netif()里
