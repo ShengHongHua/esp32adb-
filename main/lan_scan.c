@@ -26,6 +26,10 @@ static volatile bool s_done = false;
 
 static void add_ip(uint32_t ip) {
     if (ip == 0) return;
+    uint32_t a = (ip >> 24) & 0xFF;
+    /* 过滤 0.x、回环、链路本地、组播/保留/广播；254.x 曾因 IPv6 fe80:: 被误当 IPv4 混入 */
+    if (a == 0 || a == 127 || a >= 224) return;
+    if (a == 169 && ((ip >> 16) & 0xFF) == 254) return;
     xSemaphoreTake(s_scan_mutex, portMAX_DELAY);
     for (int i = 0; i < s_found_count; i++) {
         if (s_found_ips[i] == ip) { xSemaphoreGive(s_scan_mutex); return; }
@@ -67,7 +71,14 @@ static void scan_mdns(void) {
     if (mdns_query_ptr("_adb", "_tcp", 1000, 20, &results) == ESP_OK && results) {
         mdns_result_t * r = results;
         while (r) {
-            if (r->addr) add_ip(ntohl(r->addr->addr.u_addr.ip4.addr));
+            /* 【IPv6 过滤】mdns_ip_addr_t 可能只带 IPv6(fe80::...)，
+               直接把 u_addr.ip4 当 IPv4 用会得到 254.128.0.0 这类假地址，
+               还会让 s_found_count>0 而跳过 TCP 扫描。只接受 IPv4。 */
+            for (mdns_ip_addr_t *a = r->addr; a; a = a->next) {
+                if (a->addr.type == ESP_IPADDR_TYPE_V4) {
+                    add_ip(ntohl(a->addr.u_addr.ip4.addr));
+                }
+            }
             r = r->next;
         }
         mdns_query_results_free(results);

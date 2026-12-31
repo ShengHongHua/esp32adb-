@@ -240,12 +240,16 @@ static esp_err_t adb_do_auth(const uint8_t *token, size_t token_len) {
         else serr = adb_crypto_sign_token_legacy(cur_token, cur_len, signature, &sig_len);
         if (serr != ESP_OK) { free(resp_data); return ESP_FAIL; }
         if (adb_send_msg(A_AUTH, ADB_AUTH_SIGNATURE, 0, signature, sig_len) != ESP_OK) {
+            ESP_LOGW(TAG, "send AUTH SIGNATURE failed");
             free(resp_data); return ESP_FAIL;
         }
+        ESP_LOGI(TAG, "AUTH signature sent (scheme=%s, tok_len=%u)", attempt == 0 ? "direct" : "sha1-legacy", (unsigned)cur_len);
         resp_len = 0;
         if (adb_recv_msg(&resp, resp_data, 4096, &resp_len, 15000) != ESP_OK) {
+            ESP_LOGW(TAG, "AUTH signature: no response within 15s");
             free(resp_data); return ESP_FAIL;
         }
+        ESP_LOGI(TAG, "AUTH resp: cmd=0x%08x arg0=0x%08x len=%u", (unsigned)resp.command, (unsigned)resp.arg0, (unsigned)resp_len);
         if (resp.command == A_CNXN) { s_authed = true; free(resp_data); return ESP_OK; }
         if (resp.command == A_AUTH && resp.arg0 == ADB_AUTH_TOKEN) {
             cur_token = resp_data; cur_len = resp_len; /* 新 token 握在手里，下一轮签它 */
@@ -255,13 +259,15 @@ static esp_err_t adb_do_auth(const uint8_t *token, size_t token_len) {
     }
 
     /* 两种签名都被拒：发送公钥，手机弹授权窗等用户确认 */
+    ESP_LOGI(TAG, "both signatures rejected, sending RSAPUBLICKEY (phone should prompt)");
     uint8_t *pubkey = malloc(1400); size_t pubkey_len = 0;
     adb_crypto_get_public_key_payload(pubkey, &pubkey_len);
     adb_send_msg(A_AUTH, ADB_AUTH_RSAPUBLICKEY, 0, pubkey, pubkey_len); free(pubkey);
     /* 【弹窗修复】按官方协议，手机收到 RSAPUBLICKEY 后弹授权窗等用户手动确认才回 A_CNXN，
        30秒可能不够，拉到60秒 */
     resp_len = 0;
-    if (adb_recv_msg(&resp, resp_data, 4096, &resp_len, 60000) != ESP_OK) { free(resp_data); return ESP_FAIL; }
+    if (adb_recv_msg(&resp, resp_data, 4096, &resp_len, 60000) != ESP_OK) { ESP_LOGW(TAG, "after RSAPUBLICKEY: no CNXN within 60s"); free(resp_data); return ESP_FAIL; }
+    ESP_LOGI(TAG, "after RSAPUBLICKEY resp: cmd=0x%08x arg0=0x%08x", (unsigned)resp.command, (unsigned)resp.arg0);
     free(resp_data);
     if (resp.command == A_CNXN) { s_authed = true; return ESP_OK; }
     return ESP_FAIL;
@@ -270,12 +276,16 @@ static esp_err_t adb_do_auth(const uint8_t *token, size_t token_len) {
 static esp_err_t adb_connect(void) {
     char banner[160];
     snprintf(banner, sizeof(banner), "host::features=shell_v2,cmd,stat_v2,ls_v2,fixed_push_mkdir,apex,abb,fixed_push_symlink_timestamp,abb_exec,remount_shell,track_app");
-    if (adb_send_msg(A_CNXN, ADB_VERSION, ADB_MAXDATA, banner, strlen(banner) + 1) != ESP_OK) return ESP_FAIL;
-
+    if (adb_send_msg(A_CNXN, ADB_VERSION, ADB_MAXDATA, banner, strlen(banner) + 1) != ESP_OK) {
+        ESP_LOGW(TAG, "send CNXN failed");
+        return ESP_FAIL;
+    }
+    ESP_LOGI(TAG, "CNXN sent, waiting CNXN/AUTH TOKEN");
     adb_msg_header_t hdr; uint8_t *data = heap_caps_malloc(ADB_MAXDATA, MALLOC_CAP_SPIRAM); if (!data) data = malloc(ADB_MAXDATA); size_t data_len = 0;
     /* 【弹窗修复】按官方协议，CNXN→AUTH TOKEN→SIGNATURE→AUTH TOKEN→RSAPUBLICKEY→用户点弹窗→A_CNXN
        整个链路需要等用户手动操作，原版10秒超时太短，拉到60秒 */
-    if (adb_recv_msg(&hdr, data, 4096, &data_len, 60000) != ESP_OK) { free(data); return ESP_FAIL; }
+    if (adb_recv_msg(&hdr, data, 4096, &data_len, 60000) != ESP_OK) { ESP_LOGW(TAG, "no CNXN/AUTH within 60s"); free(data); return ESP_FAIL; }
+    ESP_LOGI(TAG, "ADB first resp: cmd=0x%08x arg0=0x%08x len=%u", (unsigned)hdr.command, (unsigned)hdr.arg0, (unsigned)data_len);
     if (hdr.command == A_CNXN) { s_authed = true; free(data); return ESP_OK; }
     if (hdr.command == A_AUTH && hdr.arg0 == ADB_AUTH_TOKEN) {
         esp_err_t err = adb_do_auth(data, data_len); free(data); return err;
@@ -469,10 +479,11 @@ esp_err_t adb_host_get_ip(char *ip_out, size_t max_len) {
 
 static void usb_client_event_cb(const usb_host_client_event_msg_t *event, void *arg) {
     if (event->event == USB_HOST_CLIENT_EVENT_NEW_DEV) {
+        ESP_LOGI(TAG, "USB device connected (addr=%d)", event->new_dev.address);
         s_usb_dev_present = true;
-        if (usb_host_device_open(s_client_hdl, event->new_dev.address, &s_dev_hdl) != ESP_OK) return;
+        if (usb_host_device_open(s_client_hdl, event->new_dev.address, &s_dev_hdl) != ESP_OK) { ESP_LOGW(TAG, "usb device open failed"); return; }
         const usb_config_desc_t *cfg_desc;
-        if (usb_host_get_active_config_descriptor(s_dev_hdl, &cfg_desc) != ESP_OK) { usb_host_device_close(s_client_hdl, s_dev_hdl); return; }
+        if (usb_host_get_active_config_descriptor(s_dev_hdl, &cfg_desc) != ESP_OK) { ESP_LOGW(TAG, "get config desc failed"); usb_host_device_close(s_client_hdl, s_dev_hdl); return; }
         int offset = 0; const usb_standard_desc_t *desc = (const usb_standard_desc_t *)cfg_desc; bool found = false;
         while ((desc = usb_parse_next_descriptor(desc, cfg_desc->wTotalLength, &offset)) != NULL) {
             if (desc->bDescriptorType != USB_B_DESCRIPTOR_TYPE_INTERFACE) continue;
@@ -492,7 +503,8 @@ static void usb_client_event_cb(const usb_host_client_event_msg_t *event, void *
             if (usb_host_interface_claim(s_client_hdl, s_dev_hdl, s_adb_intf_num, 0) == ESP_OK) { s_intf_claimed = true; found = true; }
             break;
         }
-        if (!found) { usb_host_device_close(s_client_hdl, s_dev_hdl); s_dev_hdl = NULL; return; }
+        if (!found) { ESP_LOGW(TAG, "ADB interface not found on USB device"); usb_host_device_close(s_client_hdl, s_dev_hdl); s_dev_hdl = NULL; return; }
+        ESP_LOGI(TAG, "ADB interface %d claimed (ep_in=0x%02X ep_out=0x%02X)", s_adb_intf_num, s_ep_in, s_ep_out);
         s_tcp_mode = false;
         /* 【核心修复】抑制重连时只跳过唤醒 session task，不再关闭设备。
            之前直接 close+NULL 会导致后续重试时没有可用设备，握手必败。 */

@@ -6,6 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <string.h>
+#include "lwip/sockets.h"
 
 static const char *TAG = "auto_disc";
 static volatile bool s_running = false;
@@ -34,19 +35,16 @@ static void discover_task(void *arg) {
         if (err == ESP_OK && results) {
             mdns_result_t *r = results;
             while (r) {
-                if (r->addr) {
-                    bool match = false;
-                    char ip_str[32];
-                    uint32_t ip_raw = r->addr->addr.u_addr.ip4.addr;
-                    snprintf(ip_str, sizeof(ip_str), "%d.%d.%d.%d",
-                             (int)((ip_raw >> 24) & 0xFF), (int)((ip_raw >> 16) & 0xFF),
-                             (int)((ip_raw >> 8) & 0xFF), (int)(ip_raw & 0xFF));
-
-                    if (r->instance_name && strstr(r->instance_name, target_sn)) {
-                        match = true;
-                    }
-
-                    if (match) {
+                bool match = (r->instance_name && strstr(r->instance_name, target_sn));
+                if (match) {
+                    /* 【IPv6 过滤】只取 IPv4，避免把 fe80:: 前缀当 254.x.x.x */
+                    for (mdns_ip_addr_t *a = r->addr; a; a = a->next) {
+                        if (a->addr.type != ESP_IPADDR_TYPE_V4) continue;
+                        uint32_t ip_raw = ntohl(a->addr.u_addr.ip4.addr);
+                        char ip_str[32];
+                        snprintf(ip_str, sizeof(ip_str), "%d.%d.%d.%d",
+                                 (int)((ip_raw >> 24) & 0xFF), (int)((ip_raw >> 16) & 0xFF),
+                                 (int)((ip_raw >> 8) & 0xFF), (int)(ip_raw & 0xFF));
                         ESP_LOGI(TAG, "Found target ADB at %s (Instance: %s). Connecting...", ip_str, r->instance_name ? r->instance_name : "N/A");
                         if (adb_tcp_start(ip_str, r->port) == ESP_OK) {
                             ESP_LOGI(TAG, "Auto-connect successful!");
