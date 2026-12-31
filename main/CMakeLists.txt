@@ -6,3 +6,6 @@ idf_component_register(
     INCLUDE_DIRS "."
     REQUIRES esp_wifi nvs_flash esp_http_server espressif__usb mbedtls esp_driver_gpio driver lwip espressif__mdns esp_timer console
 )
+
+# 【手机端文件服务器】嵌入 phone_server.sh 到固件 Flash
+target_add_binary_data(${COMPONENT_LIB} "phone_server.sh" TEXT)
