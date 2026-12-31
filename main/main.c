@@ -781,8 +781,9 @@ void app_main(void) {
                 ssd1306_draw_str(0, 20, "AP: ESP32-ADB"); ssd1306_draw_str(0, 32, "192.168.4.1");
                 ssd1306_draw_cn(0, 48, 0x8FD4); ssd1306_draw_cn(16, 48, 0x56DE); ssd1306_update();
                 if (btn_get_event() == BTN_EVT_LONG) {
-                    /* 【热点修复】仅当本页自己开了 AP 才关；STA 已连路由器时不动 WiFi */
-                    if (wifi_ap_is_started()) { wifi_ap_stop(); s_ap_started = false; }
+                    /* 【热点修复】退出配置页关掉热点，并始终复位本页启动标志 */
+                    if (wifi_ap_is_started()) { wifi_ap_stop(); }
+                    s_ap_started = false;
                     s_state = STATE_MENU; s_dirty = true;
                 }
                 break;

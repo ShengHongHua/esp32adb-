@@ -494,7 +494,10 @@ static void adb_session_task(void *arg) {
         xEventGroupWaitBits(s_events, ADB_DEV_CONNECTED, pdTRUE, pdTRUE, portMAX_DELAY);
         vTaskDelay(pdMS_TO_TICKS(500));
         if (adb_connect() == ESP_OK) {
+            /* 【双弹窗修复】先置会话就绪，再清掉握手期间 handle_usb_wait 反复置位的
+               DEV_CONNECTED，避免成功后立刻再握手一次导致手机弹第二次授权窗 */
             xEventGroupSetBits(s_events, ADB_SESSION_READY);
+            xEventGroupClearBits(s_events, ADB_DEV_CONNECTED);
         } else {
             xEventGroupClearBits(s_events, ADB_SESSION_READY);
             /* 【核心修复】握手失败但设备仍插着时，延时后重新置位让下一轮循环自动重试。
@@ -513,7 +516,8 @@ void adb_host_request_retry(void) {
     /* 【核心修复】设备在位且接口已声明、但会话未就绪时，主动重设事件位唤醒 session task。
        覆盖两种死等：进等待页时手机已插着（不会再有 NEW_DEV 事件）；
        或首次握手被抑制标志吞掉后手机一直插着。 */
-    if (s_events && s_usb_dev_present && s_dev_hdl && s_intf_claimed && !s_suppress_reconnect) {
+    if (s_events && s_usb_dev_present && s_dev_hdl && s_intf_claimed &&
+        !s_suppress_reconnect && !(xEventGroupGetBits(s_events) & ADB_SESSION_READY)) {
         xEventGroupSetBits(s_events, ADB_DEV_CONNECTED);
     }
 }

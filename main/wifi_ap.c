@@ -26,6 +26,7 @@ static bool s_netif_inited = false;
 static esp_netif_t *s_netif_sta = NULL;
 static esp_netif_t *s_netif_ap = NULL;
 static TaskHandle_t s_dns_task_handle = NULL;
+static bool s_ap_running = false;
 
 /* 【v68】简易DNS服务器：所有A记录查询都返回192.168.4.1，触发手机captive portal弹窗 */
 static void dns_server_task(void *arg) {
@@ -240,6 +241,7 @@ esp_err_t wifi_ap_start(void) {
         xTaskCreatePinnedToCore(dns_server_task, "dns_srv", 4096, NULL, 5, &s_dns_task_handle, 0);
     }
 
+    s_ap_running = true;
     ESP_LOGI(TAG, "AP ready: SSID=%s IP=192.168.4.1", custom_ssid);
     return ESP_OK;
 }
@@ -247,18 +249,15 @@ esp_err_t wifi_ap_start(void) {
 /* 【热点修复】退出配置页面时彻底关停 AP，避免热点残留；
    之后切无线调试重新 esp_wifi_set_mode/start 才不会因旧状态冲突崩溃 */
 void wifi_ap_stop(void) {
-    wifi_mode_t mode = WIFI_MODE_NULL;
-    if (esp_wifi_get_mode(&mode) != ESP_OK) return;
-    if (mode != WIFI_MODE_AP && mode != WIFI_MODE_APSTA) return;
+    if (!s_ap_running) return;
     esp_wifi_stop();
+    s_ap_running = false;
     /* 保留 DNS 任务句柄：任务仍在 recvfrom，重启 AP 后继续使用，避免重复创建任务 */
     ESP_LOGI(TAG, "AP stopped");
 }
 
 bool wifi_ap_is_started(void) {
-    wifi_mode_t mode = WIFI_MODE_NULL;
-    if (esp_wifi_get_mode(&mode) != ESP_OK) return false;
-    return (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA);
+    return s_ap_running;
 }
 
 void wifi_get_ip_str(char *ip_out, size_t max_len) {

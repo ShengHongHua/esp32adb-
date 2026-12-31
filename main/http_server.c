@@ -580,7 +580,7 @@ static esp_err_t api_phone_srv_start_handler(httpd_req_t *req) {
        杀旧与启动分两条命令，避免 fast 发送遗留的 CLSE 污染下一条命令 */
     adb_host_exec_cmd_capture("pkill -f 'adb_srv/server[.]sh' 2>/dev/null; pkill -f 'toybox nc -l -p 888[8]' 2>/dev/null; true", tmp, sizeof(tmp));
     vTaskDelay(pdMS_TO_TICKS(500));
-    adb_host_exec_cmd_capture("cd /data/local/tmp/adb_srv && nohup sh ./server.sh 8888 </dev/null >srv.log 2>&1 &", tmp, sizeof(tmp));
+    adb_host_exec_cmd_capture("nohup sh /data/local/tmp/adb_srv/server.sh 8888 </dev/null >/data/local/tmp/adb_srv/srv.log 2>&1 &", tmp, sizeof(tmp));
     vTaskDelay(pdMS_TO_TICKS(2500));
     /* 4. 获取手机 IP */
     char ip_out[128] = {0};
@@ -657,7 +657,7 @@ static esp_err_t api_phone_srv_install_handler(httpd_req_t *req) {
    返回手机局域网 URL，网页端直接打开该 URL 下载 PNG */
 static esp_err_t api_phone_srv_screenshot_handler(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
-    if (!s_phone_srv_running || strlen(s_phone_ip) == 0) {
+    if (!s_phone_srv_running || strlen(s_phone_ip) == 0 || !phone_port_open(s_phone_ip, s_phone_port)) {
         httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"phone server not started\"}");
         return ESP_OK;
     }
