@@ -234,7 +234,9 @@ static esp_err_t adb_do_auth(const uint8_t *token, size_t token_len) {
         uint8_t *pubkey = malloc(1400); size_t pubkey_len = 0;
         adb_crypto_get_public_key_payload(pubkey, &pubkey_len);
         adb_send_msg(A_AUTH, ADB_AUTH_RSAPUBLICKEY, 0, pubkey, pubkey_len); free(pubkey);
-        if (adb_recv_msg(&resp, resp_data, 4096, &resp_len, 30000) != ESP_OK) { free(resp_data); return ESP_FAIL; }
+        /* 【弹窗修复】按官方协议，手机收到 RSAPUBLICKEY 后弹授权窗等用户手动确认才回 A_CNXN，
+           30秒可能不够，拉到60秒 */
+        if (adb_recv_msg(&resp, resp_data, 4096, &resp_len, 60000) != ESP_OK) { free(resp_data); return ESP_FAIL; }
         free(resp_data);
         if (resp.command == A_CNXN) { s_authed = true; return ESP_OK; }
     } else { free(resp_data); }
@@ -247,7 +249,9 @@ static esp_err_t adb_connect(void) {
     if (adb_send_msg(A_CNXN, ADB_VERSION, ADB_MAXDATA, banner, strlen(banner) + 1) != ESP_OK) return ESP_FAIL;
 
     adb_msg_header_t hdr; uint8_t *data = heap_caps_malloc(ADB_MAXDATA, MALLOC_CAP_SPIRAM); if (!data) data = malloc(ADB_MAXDATA); size_t data_len = 0;
-    if (adb_recv_msg(&hdr, data, 4096, &data_len, 10000) != ESP_OK) { free(data); return ESP_FAIL; }
+    /* 【弹窗修复】按官方协议，CNXN→AUTH TOKEN→SIGNATURE→AUTH TOKEN→RSAPUBLICKEY→用户点弹窗→A_CNXN
+       整个链路需要等用户手动操作，原版10秒超时太短，拉到60秒 */
+    if (adb_recv_msg(&hdr, data, 4096, &data_len, 60000) != ESP_OK) { free(data); return ESP_FAIL; }
     if (hdr.command == A_CNXN) { s_authed = true; free(data); return ESP_OK; }
     if (hdr.command == A_AUTH && hdr.arg0 == ADB_AUTH_TOKEN) {
         esp_err_t err = adb_do_auth(data, data_len); free(data); return err;
@@ -561,13 +565,7 @@ void adb_host_reset_session(void) {
     s_local_id = 0; s_remote_id = 0; s_rx_stash_len = 0; s_authed = false;
     s_suppress_reconnect = true;
     if (s_events) xEventGroupClearBits(s_events, ADB_DEV_CONNECTED | ADB_SESSION_READY);
-    /* 【弹窗修复】reset 后必须重新置位 DEV_CONNECTED 唤醒 session task 做下一轮 CNXN/AUTH 握手。
-       否则 suppress=true 期间 session task 在 else 分支跳过重设、永久挂起，手机等不到新握手不弹窗。
-       suppress 仍为 true 所以 NEW_DEV 回调不会重复触发，只靠这里单次唤醒即可。 */
-    if (s_events && s_usb_dev_present) {
-        xEventGroupSetBits(s_events, ADB_DEV_CONNECTED);
-    }
-    ESP_LOGI(TAG, "ADB session state reset, reconnect queued.");
+    ESP_LOGI(TAG, "ADB session state forcefully reset (reconnect suppressed).");
 }
 
 bool adb_host_is_usb_plugged(void) { return s_usb_dev_present; }
