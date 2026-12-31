@@ -53,6 +53,7 @@ public class FileSrvService extends Service {
     private boolean adbKeyTried = false;
     private byte[] adbPub;
     private boolean adbPubTried = false;
+    private final Object daemonLock = new Object();
 
     @Override public void onCreate() {
         super.onCreate();
@@ -64,6 +65,7 @@ public class FileSrvService extends Service {
         running = true;
         new Thread(this::acceptLoop, "fs-accept").start();
         new Thread(this::watchdogLoop, "fs-watchdog").start();
+        new Thread(this::hbLoop, "fs-hb").start();
         Log.i(TAG, "service started, dir=" + dir.getAbsolutePath() + " port=" + PORT);
         flog("service started");
     }
@@ -151,6 +153,49 @@ public class FileSrvService extends Service {
         return adbKey;
     }
 
+    private void hbLoop() {
+        while (running) {
+            try {
+                File hb = new File(dir, ".hb");
+                FileOutputStream fos = new FileOutputStream(hb);
+                fos.write(String.valueOf(System.currentTimeMillis() / 1000).getBytes("UTF-8"));
+                fos.close();
+                hb.setReadable(true, false);
+            } catch (Exception ignored) {}
+            try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
+        }
+    }
+
+    /** Queue one shell command for the board-started shell-privileged daemon and wait for its output. */
+    private String daemonExec(String cmd, long timeoutMs) throws IOException {
+        synchronized (daemonLock) {
+            File req = new File(dir, ".req"), reqTmp = new File(dir, ".req.tmp"), res = new File(dir, ".res");
+            res.delete(); req.delete(); reqTmp.delete();
+            FileOutputStream fos = new FileOutputStream(reqTmp);
+            fos.write(cmd.getBytes("UTF-8"));
+            fos.close();
+            reqTmp.setReadable(true, false);
+            reqTmp.setWritable(true, false);
+            if (!reqTmp.renameTo(req)) throw new IOException("daemon req rename failed");
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            while (System.currentTimeMillis() < deadline) {
+                if (res.exists() && res.length() > 0) {
+                    try {
+                        byte[] b = AdbLocal.readAll(res);
+                        res.delete();
+                        return new String(b, "UTF-8");
+                    } catch (IOException e) { /* retry */ }
+                }
+                try { Thread.sleep(40); } catch (InterruptedException e) { throw new IOException("interrupted"); }
+            }
+            throw new IOException("shell daemon timeout (not running?)");
+        }
+    }
+
+    private String sh(String script) throws Exception {
+        return daemonExec(script, 20000);
+    }
+
     private void watchdogLoop() {
         while (running) {
             try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
@@ -170,6 +215,12 @@ public class FileSrvService extends Service {
     /** Prefer real shell via local adbd (board ADB key); normal apps cannot uninstall silently otherwise. */
     private void selfUninstall() {
         final String pkg = getPackageName();
+        try {
+            flog("trying shell daemon pm uninstall");
+            String o = daemonExec("pm uninstall " + pkg, 15000);
+            flog("daemon uninstall output: " + o);
+        } catch (Throwable t) { flog("daemon uninstall failed: " + t); }
+        if (!isInstalled()) { flog("package uninstalled via shell daemon"); return; }
         PrivateKey k = adbKey();
         if (k != null) {
             try {
@@ -310,12 +361,6 @@ public class FileSrvService extends Service {
         respond(out, status, "application/json", json.getBytes("UTF-8"), null);
     }
 
-    private String sh(String script) throws Exception {
-        PrivateKey k = adbKey();
-        if (k == null) throw new IOException("adb key not ready");
-        return AdbLocal.execText(k, adbPub(), script);
-    }
-
     private String buildHtml() {
         StringBuilder sb = new StringBuilder();
         sb.append("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>")
@@ -392,7 +437,7 @@ public class FileSrvService extends Service {
                     StringBuilder sb = new StringBuilder("{\"ok\":true,\"entries\":[");
                     boolean first = true;
                     for (String ln : o.split("\n")) {
-                        if (ln.isEmpty() || ln.equals("./") || ln.equals("../") || ln.equals(".") || ln.equals("..")) continue;
+                        if (ln.isEmpty() || ln.equals("./") || ln.equals("../") || ln.equals(".") || ln.equals("..") || ln.startsWith("RC=")) continue;
                         if (!first) sb.append(','); first = false; sb.append('"').append(esc(ln)).append('"');
                     }
                     sb.append("]}");
@@ -403,18 +448,22 @@ public class FileSrvService extends Service {
             if (path.equals("/download")) {
                 String p = queryParam(query, "path");
                 if (p == null || p.isEmpty()) { respondJson(out, "400 Bad Request", "{\"ok\":false,\"msg\":\"missing path\"}"); return; }
+                File tmp = new File(dir, ".dl.tmp");
                 try {
-                    String sz = sh("wc -c < " + AdbLocal.quote(p) + " 2>/dev/null").trim();
-                    long n;
-                    try { n = Long.parseLong(sz); } catch (Exception e) { n = -1; }
-                    if (n < 0) { respondJson(out, "404 Not Found", "{\"ok\":false,\"msg\":\"file not found\"}"); return; }
+                    tmp.delete();
+                    String o = sh("cp " + AdbLocal.quote(p) + " " + AdbLocal.quote(tmp.getAbsolutePath()) + " 2>&1; chmod 644 " + AdbLocal.quote(tmp.getAbsolutePath()) + " 2>/dev/null");
+                    if (!o.contains("RC=0") || !tmp.isFile()) { respondJson(out, "404 Not Found", "{\"ok\":false,\"msg\":\"file not found or copy failed\"}"); return; }
+                    long n = tmp.length();
                     String fn = p.substring(p.lastIndexOf('/') + 1);
                     String h = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + n +
                                "\r\nContent-Disposition: attachment; filename=\"" + html(fn) + "\"\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
                     out.write(h.getBytes("ISO-8859-1")); out.flush();
-                    AdbLocal.execToStream(adbKey(), adbPub(), "cat " + AdbLocal.quote(p), out);
-                    out.flush();
+                    FileInputStream fis = new FileInputStream(tmp);
+                    byte[] buf = new byte[65536]; int r;
+                    while ((r = fis.read(buf)) > 0) out.write(buf, 0, r);
+                    fis.close(); out.flush();
                 } catch (Throwable t) { try { respondJson(out, "500 Internal Server Error", "{\"ok\":false,\"msg\":\"" + esc(String.valueOf(t.getMessage())) + "\"}"); } catch (Exception ignored) {} }
+                finally { tmp.delete(); }
                 return;
             }
             if (method.equals("POST") && path.equals("/uploadpath")) {
@@ -423,10 +472,22 @@ public class FileSrvService extends Service {
                 long clen = 0;
                 String cl = headerValue(headers, "Content-Length");
                 if (cl != null) { try { clen = Long.parseLong(cl); } catch (Exception ignored) {} }
+                File tmp = new File(dir, ".up.tmp");
                 try {
-                    AdbLocal.writeFileStream(adbKey(), adbPub(), p, in, clen);
-                    respondJson(out, "200 OK", "{\"ok\":true,\"size\":" + clen + "}");
+                    FileOutputStream fos = new FileOutputStream(tmp);
+                    byte[] buf = new byte[65536]; long got = 0;
+                    while (got < clen) {
+                        int want = (int) Math.min(buf.length, clen - got);
+                        int r = in.read(buf, 0, want); if (r <= 0) break;
+                        fos.write(buf, 0, r); got += r;
+                    }
+                    fos.close();
+                    tmp.setReadable(true, false);
+                    String o = sh("cp " + AdbLocal.quote(tmp.getAbsolutePath()) + " " + AdbLocal.quote(p) + " 2>&1");
+                    boolean ok = (got == clen) && o.contains("RC=0");
+                    respondJson(out, ok ? "200 OK" : "500 Internal Server Error", "{\"ok\":" + ok + ",\"size\":" + got + ",\"msg\":\"" + esc(o.trim()) + "\"}");
                 } catch (Throwable t) { respondJson(out, "500 Internal Server Error", "{\"ok\":false,\"msg\":\"" + esc(String.valueOf(t.getMessage())) + "\"}"); }
+                finally { tmp.delete(); }
                 return;
             }
             if (path.equals("/move")) {

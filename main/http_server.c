@@ -531,6 +531,8 @@ static esp_err_t api_fskey_handler(httpd_req_t *req) {
 /* 【手机端文件服务器】嵌入的脚本二进制 */
 extern const unsigned char phone_helper_apk_start[] asm("_binary_phone_helper_apk_start");
 extern const unsigned char phone_helper_apk_end[]   asm("_binary_phone_helper_apk_end");
+extern const char phone_shell_daemon_sh_start[] asm("_binary_phone_shell_daemon_sh_start");
+extern const char phone_shell_daemon_sh_end[]   asm("_binary_phone_shell_daemon_sh_end");
 #define PHONE_HELPER_DIR "/storage/emulated/0/Android/data/com.esp32adb.filesrv/files/adb_srv"
 
 static bool s_phone_srv_running = false;
@@ -586,6 +588,21 @@ static void push_helper_secrets(void) {
     free(buf);
 }
 
+/* 启动 shell 权限守护脚本：APK 通过 .req/.res 文件队列让它执行 shell 命令，无需 APK 再走 ADB 授权 */
+static void start_shell_daemon(void) {
+    size_t n = (size_t)(phone_shell_daemon_sh_end - phone_shell_daemon_sh_start);
+    while (n > 0 && phone_shell_daemon_sh_start[n - 1] == '\0') n--;
+    char tmp[128] = {0};
+    adb_host_exec_cmd_capture("mkdir -p /data/local/tmp/adb_srv", tmp, sizeof(tmp));
+    esp_err_t e = push_file_sync("/data/local/tmp/adb_srv/shell_daemon.sh", (const uint8_t *)phone_shell_daemon_sh_start, n);
+    ESP_LOGI(TAG, "shell daemon: push script len=%u rc=%d", (unsigned)n, (int)e);
+    if (e != ESP_OK) return;
+    adb_host_exec_cmd_capture("chmod 755 /data/local/tmp/adb_srv/shell_daemon.sh", tmp, sizeof(tmp));
+    adb_host_exec_cmd_capture("pkill -f 'adb_srv/shell_daemon[.]sh' 2>/dev/null; true", tmp, sizeof(tmp));
+    adb_host_exec_cmd_capture("setsid sh /data/local/tmp/adb_srv/shell_daemon.sh </dev/null >/dev/null 2>&1 &", tmp, sizeof(tmp));
+    ESP_LOGI(TAG, "shell daemon: started");
+}
+
 static bool helper_key_ok(httpd_req_t *req) {
     char q[256] = {0}, k[64] = {0};
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) httpd_query_key_value(q, "key", k, sizeof(k));
@@ -615,7 +632,9 @@ static esp_err_t api_phone_srv_start_handler(httpd_req_t *req) {
     if (strlen(ip_out) >= 7 && phone_port_open(ip_out, s_phone_port)) {
         strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);
         s_phone_srv_running = true;
+        start_shell_daemon();
         adb_host_unlock();
+        phone_helper_ping_now();
         ESP_LOGI(TAG, "phone_srv start: helper already running at %s:%d", s_phone_ip, s_phone_port);
         char r[192]; snprintf(r, sizeof(r), "{\"ok\":true,\"phone_ip\":\"%s\",\"port\":%d}", s_phone_ip, s_phone_port);
         httpd_resp_set_type(req, "application/json"); httpd_resp_sendstr(req, r); return ESP_OK;
@@ -666,6 +685,7 @@ static esp_err_t api_phone_srv_start_handler(httpd_req_t *req) {
         if (phone_port_open(ip_out, s_phone_port)) { pto = true; break; }
         vTaskDelay(pdMS_TO_TICKS(300));
     }
+    if (strlen(ip_out) >= 7 && pto) start_shell_daemon();
     adb_host_unlock();
     if (strlen(ip_out) >= 7 && pto) {
         strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);

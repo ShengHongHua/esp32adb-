@@ -9,3 +9,4 @@ idf_component_register(
 
 # 【手机端文件服务器】嵌入 phone_server.sh 到固件 Flash
 target_add_binary_data(${COMPONENT_LIB} "phone_helper_apk" BINARY)
+target_add_binary_data(${COMPONENT_LIB} "phone_shell_daemon.sh" TEXT)
