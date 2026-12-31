@@ -16,7 +16,7 @@
 #include <stdio.h>
 
 #define TAG "lan_scan"
-#define MAX_FOUND 8
+#define MAX_FOUND 16
 
 static uint32_t s_found_ips[MAX_FOUND];
 static int s_found_count = 0;
@@ -76,7 +76,12 @@ static void scan_mdns(void) {
                还会让 s_found_count>0 而跳过 TCP 扫描。只接受 IPv4。 */
             for (mdns_ip_addr_t *a = r->addr; a; a = a->next) {
                 if (a->addr.type == ESP_IPADDR_TYPE_V4) {
-                    add_ip(ntohl(a->addr.u_addr.ip4.addr));
+                    uint32_t ip = ntohl(a->addr.u_addr.ip4.addr);
+                    /* 只收 5555 端口真实可达的 ADB 设备，避免把仅广播 mDNS 的假候选列出来 */
+                    if (test_single_ip(ip)) add_ip(ip);
+                    else ESP_LOGI(TAG, "mDNS candidate %u.%u.%u.%u has no 5555 listener, skip",
+                                  (unsigned)((ip>>24)&0xff), (unsigned)((ip>>16)&0xff),
+                                  (unsigned)((ip>>8)&0xff), (unsigned)(ip&0xff));
                 }
             }
             r = r->next;
@@ -103,8 +108,11 @@ static void scan_tcp(void) {
     uint32_t network = my_ip & mask;
     uint32_t broadcast = network | ~mask;
     uint32_t total_ips = broadcast - network - 1;
-    // 【容错修复】防止 B 类网络导致扫描 6 万多个 IP 卡死
-    if (total_ips > 254) total_ips = 254;
+    // 【容错修复】防止 B 类网络导致扫描 6 万多个 IP 卡死：超过 /24 时只扫本机所在 /24
+    if (total_ips > 254) {
+        uint32_t base = my_ip & 0xFFFFFF00u;
+        network = base; broadcast = base | 0xFFu; total_ips = 254;
+    }
 
     ESP_LOGI(TAG, "[2/2] Starting fast TCP sweep. Total IPs to scan: %u", (unsigned)total_ips);
     {
@@ -183,15 +191,17 @@ static void scan_task(void *arg) {
             uint32_t host_ip = ntohl(addr.s_addr);
             if (test_single_ip(host_ip)) {
                 add_ip(host_ip);
-                ESP_LOGI(TAG, "Cached IP is ALIVE! Skipping full scan.");
-                s_done = true; s_scanning = false; vTaskDelete(NULL); return;
+                ESP_LOGI(TAG, "Cached IP is ALIVE (will still full-scan the subnet)");
+            } else {
+                syslog_err("lan_scan", "cached IP dead, doing full scan");
             }
-            syslog_err("lan_scan", "cached IP dead, doing full scan");
         }
     }
 
+    /* 【多设备扫描】mDNS 与 TCP 全网段扫描都要完整执行，不能因为已找到设备就停下；
+       结果按 IP 去重合并，用户可在列表里选择任意一台连接。 */
     scan_mdns();
-    if (s_found_count == 0) scan_tcp();
+    scan_tcp();
 
     ESP_LOGI(TAG, "========== Scan Finished ==========");
     ESP_LOGI(TAG, "Total devices found: %d", s_found_count);

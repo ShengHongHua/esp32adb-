@@ -310,9 +310,10 @@ static void handle_wire_menu(void) {
     if (ev == BTN_EVT_SHORT) { s_wire_menu_sel = (s_wire_menu_sel + 1) % 3; s_dirty = true; }
     else if (ev == BTN_EVT_LONG) {
         if (s_wire_menu_sel == 0) {
-            /* 连接设备：【行为修正】不再读缓存 IP，每次进入都全扫局域网内开放 5555 端口的设备供选择 */
+            /* 连接设备：每次进入都完整扫描局域网内开放 5555 端口的设备供选择 */
             s_scan_sel = 0;
             s_scan_kicked = false;
+            s_scan_started = false; /* 强制重新完整扫描 */
             s_state = STATE_WLAN_SCAN;
         }
         else if (s_wire_menu_sel == 1) { s_state = STATE_PORT_MENU; s_port_menu_sel = 0; }
@@ -904,11 +905,20 @@ void app_main(void) {
             case STATE_WLAN_SELECT:
             {
                 ssd1306_clear(); int count = lan_scan_get_count();
+                if (count <= 0) { s_state = STATE_WLAN_SCAN; s_scan_started = false; s_dirty = true; break; }
                 if (s_select_idx >= count) s_select_idx = 0;
                 ssd1306_draw_cn(0, 0, 0x8BBE); ssd1306_draw_cn(16, 0, 0x5907);
-                for (int i = 0; i < count && i < 3; i++) {
-                    char ip[20]; lan_scan_get_ip(i, ip, sizeof(ip));
-                    char line[32]; snprintf(line, sizeof(line), "%s%s", (i == s_select_idx) ? ">" : " ", ip);
+                char pg[32]; snprintf(pg, sizeof(pg), "%d/%d", s_select_idx + 1, count);
+                ssd1306_draw_str(98, 0, pg);
+                /* 多设备时滚动窗口，一屏 3 台，箭头跟随选中项 */
+                int start = 0;
+                if (s_select_idx >= 3) start = s_select_idx - 2;
+                if (start + 3 > count) start = count - 3;
+                if (start < 0) start = 0;
+                for (int i = 0; i < 3 && start + i < count; i++) {
+                    int idx = start + i;
+                    char ip[20]; lan_scan_get_ip(idx, ip, sizeof(ip));
+                    char line[32]; snprintf(line, sizeof(line), "%s%s", (idx == s_select_idx) ? ">" : " ", ip);
                     ssd1306_draw_str(0, 20 + i * 16, line);
                 }
                 ssd1306_update();
