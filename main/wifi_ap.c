@@ -244,6 +244,23 @@ esp_err_t wifi_ap_start(void) {
     return ESP_OK;
 }
 
+/* 【热点修复】退出配置页面时彻底关停 AP，避免热点残留；
+   之后切无线调试重新 esp_wifi_set_mode/start 才不会因旧状态冲突崩溃 */
+void wifi_ap_stop(void) {
+    wifi_mode_t mode = WIFI_MODE_NULL;
+    if (esp_wifi_get_mode(&mode) != ESP_OK) return;
+    if (mode != WIFI_MODE_AP && mode != WIFI_MODE_APSTA) return;
+    esp_wifi_stop();
+    if (s_dns_task_handle) { vTaskDelay(pdMS_TO_TICKS(100)); s_dns_task_handle = NULL; }
+    ESP_LOGI(TAG, "AP stopped");
+}
+
+bool wifi_ap_is_started(void) {
+    wifi_mode_t mode = WIFI_MODE_NULL;
+    if (esp_wifi_get_mode(&mode) != ESP_OK) return false;
+    return (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA);
+}
+
 void wifi_get_ip_str(char *ip_out, size_t max_len) {
     esp_netif_ip_info_t ip_info;
     esp_netif_t *netif = NULL;

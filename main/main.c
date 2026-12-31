@@ -644,7 +644,12 @@ static void handle_config_cmd(void) {
     ssd1306_clear(); ssd1306_draw_str(0, 0, "AP: 192.168.4.1"); ssd1306_draw_str(0, 16, "PASS: 12345678");
     ssd1306_draw_str(0, 32, "Open web to edit"); ssd1306_draw_cn(0, 48, 0x8FD4); ssd1306_draw_cn(16, 48, 0x56DE); ssd1306_update();
     while (1) {
-        if (btn_get_event() == BTN_EVT_LONG) { s_state = STATE_MENU; s_dirty = true; return; }
+        if (btn_get_event() == BTN_EVT_LONG) {
+            /* 【热点修复】退出配置命令页自动关掉热点，不留残留 */
+            if (wifi_ap_is_started()) { wifi_ap_stop(); }
+            s_ap_started = false;
+            s_state = STATE_MENU; s_dirty = true; return;
+        }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 }
@@ -775,7 +780,11 @@ void app_main(void) {
                 ssd1306_clear(); ssd1306_draw_cn(0, 0, 0x914D); ssd1306_draw_cn(16, 0, 0x7F6E);
                 ssd1306_draw_str(0, 20, "AP: ESP32-ADB"); ssd1306_draw_str(0, 32, "192.168.4.1");
                 ssd1306_draw_cn(0, 48, 0x8FD4); ssd1306_draw_cn(16, 48, 0x56DE); ssd1306_update();
-                if (btn_get_event() == BTN_EVT_LONG) { s_state = STATE_MENU; s_dirty = true; }
+                if (btn_get_event() == BTN_EVT_LONG) {
+                    /* 【热点修复】仅当本页自己开了 AP 才关；STA 已连路由器时不动 WiFi */
+                    if (wifi_ap_is_started()) { wifi_ap_stop(); s_ap_started = false; }
+                    s_state = STATE_MENU; s_dirty = true;
+                }
                 break;
 
             case STATE_WLAN_AUTO_WAIT:
