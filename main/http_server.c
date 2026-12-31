@@ -6,6 +6,8 @@
 #include "wifi_ap.h"
 #include "adb_host.h"
 #include "adb_sync.h"
+#include "adb_crypto.h"
+#include "phone_helper.h"
 #include "lan_scan.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -548,11 +550,65 @@ static bool phone_port_open(const char *ip, int port) {
     return ok;
 }
 
+static esp_err_t push_file_sync(const char *remote, const uint8_t *data, size_t len) {
+    esp_err_t e = adb_sync_push_open(remote);
+    if (e != ESP_OK) return e;
+    size_t off = 0;
+    while (off < len) {
+        size_t chunk = len - off > SYNC_DATA_MAX ? SYNC_DATA_MAX : len - off;
+        e = adb_sync_push_write(data + off, chunk);
+        if (e != ESP_OK) break;
+        off += chunk;
+    }
+    if (e != ESP_OK) return e;
+    return adb_sync_push_close();
+}
+
+/* 把板子的 ADB 私钥/公钥推给 helper APK（APK 用它连 127.0.0.1:5555 执行 shell / pm uninstall） */
+static void push_helper_secrets(void) {
+    char tmp[128] = {0};
+    adb_host_exec_cmd_capture("mkdir -p " PHONE_HELPER_DIR, tmp, sizeof(tmp));
+    uint8_t *buf = malloc(1600);
+    if (!buf) return;
+    size_t kl = 1600;
+    if (adb_crypto_get_private_key_der(buf, &kl) == ESP_OK) {
+        esp_err_t e = push_file_sync(PHONE_HELPER_DIR "/board_adb.key", buf, kl);
+        ESP_LOGI(TAG, "phone_srv start: push key len=%u rc=%d", (unsigned)kl, (int)e);
+    } else ESP_LOGW(TAG, "phone_srv start: export adb private key failed");
+    size_t pl = 1600;
+    if (adb_crypto_get_public_key_payload(buf, &pl) == ESP_OK) {
+        if (pl + 1 <= 1600) {
+            buf[pl++] = 0;
+            esp_err_t e = push_file_sync(PHONE_HELPER_DIR "/board_adb.pub", buf, pl);
+            ESP_LOGI(TAG, "phone_srv start: push pub len=%u rc=%d", (unsigned)pl, (int)e);
+        }
+    } else ESP_LOGW(TAG, "phone_srv start: export adb public key failed");
+    free(buf);
+}
+
+static bool helper_key_ok(httpd_req_t *req) {
+    char q[256] = {0}, k[64] = {0};
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) httpd_query_key_value(q, "key", k, sizeof(k));
+    return strlen(k) > 0 && strcmp(k, phone_helper_current_key()) == 0;
+}
+
+/* /api/helper/key: 网页端拿当前轮换密钥（手机 helper 由心跳 /ping?key= 同步同一把） */
+static esp_err_t api_helper_key_handler(httpd_req_t *req) {
+    char resp[96];
+    snprintf(resp, sizeof(resp), "{\"ok\":true,\"key\":\"%s\"}", phone_helper_current_key());
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_sendstr(req, resp);
+    return ESP_OK;
+}
+
 /* /api/phone_srv/start: 推送并安装 helper APK，隐形启动手机端 8888 HTTP 文件服务器 */
 static esp_err_t api_phone_srv_start_handler(httpd_req_t *req) {
     char ip_out[64] = {0}, tmp[128] = {0}, inst[512] = {0};
     bool pto = false;
     adb_host_lock();
+    push_helper_secrets();
     /* 1. 取手机 IP；若 helper 已在运行则直接返回，避免重复重装 */
     adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", ip_out, sizeof(ip_out));
     for (int i = 0; ip_out[i]; i++) if (ip_out[i] == '\n' || ip_out[i] == '\r') { ip_out[i] = 0; break; }
@@ -614,6 +670,8 @@ static esp_err_t api_phone_srv_start_handler(httpd_req_t *req) {
     if (strlen(ip_out) >= 7 && pto) {
         strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);
         s_phone_srv_running = true;
+        phone_helper_ping_now(); /* 立即把当前密钥发给刚启动的 helper，避免首次访问 403 */
+        vTaskDelay(pdMS_TO_TICKS(120));
     }
     ESP_LOGI(TAG, "phone_srv start: ip='%s' port_open=%d", ip_out, (int)pto);
     char resp[192];
@@ -630,6 +688,11 @@ static esp_err_t api_phone_srv_install_handler(httpd_req_t *req) {
     char query[256] = {0}, name[128] = {0};
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
         httpd_query_key_value(query, "name", name, sizeof(name));
+    }
+    if (!helper_key_ok(req)) {
+        httpd_resp_set_type(req, "application/json");
+        httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"bad or missing key\"}");
+        return ESP_OK;
     }
     if (strlen(name) == 0) {
         httpd_resp_set_type(req, "application/json");
@@ -692,13 +755,17 @@ static esp_err_t api_phone_srv_upload_handler(httpd_req_t *req) {
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
         httpd_query_key_value(query, "name", name, sizeof(name));
     }
+    httpd_resp_set_type(req, "application/json");
+    if (!helper_key_ok(req)) {
+        httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"bad or missing key\"}");
+        return ESP_OK;
+    }
     for (int i = 0; name[i]; i++) {
         char c = name[i];
         if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')) {
             name[i] = '_';
         }
     }
-    httpd_resp_set_type(req, "application/json");
     if (strlen(name) == 0) {
         httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"missing name\"}");
         return ESP_OK;
@@ -787,6 +854,7 @@ esp_err_t http_server_start(void) {
     httpd_uri_t u_api_syslog = { .uri="/api/syslog", .method=HTTP_GET, .handler=api_syslog_handler };
     /* 【v66】密钥发放：前端和手机每30秒来此领取，刷新超时计时并复活文件服务器 */
     httpd_uri_t u_api_fskey = { .uri="/api/fskey", .method=HTTP_GET, .handler=api_fskey_handler };
+    httpd_uri_t u_api_helper_key = { .uri="/api/helper/key", .method=HTTP_GET, .handler=api_helper_key_handler };
     /* 【网页Shell】WebSocket流式终端 */
     httpd_uri_t u_ws_shell = { .uri="/ws/shell", .method=HTTP_GET, .handler=ws_shell_handler, .is_websocket=true };
     /* 【手机端文件服务器】启动脚本+安装 */
@@ -807,7 +875,8 @@ esp_err_t http_server_start(void) {
     httpd_register_uri_handler(server, &u_api_screenshot);
     httpd_register_uri_handler(server, &u_api_phone_direct);
     httpd_register_uri_handler(server, &u_api_screenrecord);
-    httpd_register_uri_handler(server, &u_api_fskey); /* 【v66】密钥发放 */
+    httpd_register_uri_handler(server, &u_api_fskey);
+    httpd_register_uri_handler(server, &u_api_helper_key); /* 【v66】密钥发放 */
     httpd_register_uri_handler(server, &u_api_psrv_start);
     httpd_register_uri_handler(server, &u_api_psrv_install);
     httpd_register_uri_handler(server, &u_api_psrv_shot);

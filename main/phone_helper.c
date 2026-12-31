@@ -14,11 +14,26 @@
 #include <stdio.h>
 #include <errno.h>
 #include <fcntl.h>
+#include "esp_random.h"
 
 static const char *TAG = "phone_helper";
 static const char *PKG = "com.esp32adb.filesrv";
+static char s_key[33];
+static uint32_t s_last_rot;
 
-static bool ping_phone(const char *ip, int port) {
+static void new_key(void) {
+    uint8_t r[16];
+    esp_fill_random(r, sizeof(r));
+    static const char hex[] = "0123456789abcdef";
+    for (int i = 0; i < 16; i++) { s_key[i*2] = hex[r[i] >> 4]; s_key[i*2+1] = hex[r[i] & 15]; }
+    s_key[32] = 0;
+    s_last_rot = (uint32_t)(esp_log_timestamp() / 1000);
+    ESP_LOGI(TAG, "rotating helper key");
+}
+
+const char *phone_helper_current_key(void) { return s_key; }
+
+static bool ping_phone(const char *ip, int port, const char *key) {
     int s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s < 0) return false;
     int flags = fcntl(s, F_GETFL, 0);
@@ -38,7 +53,8 @@ static bool ping_phone(const char *ip, int port) {
         getsockopt(s, SOL_SOCKET, SO_ERROR, &soerr, &sl);
         if (soerr != 0) { close(s); return false; }
     }
-    const char *req = "GET /ping HTTP/1.0\r\nHost: phone\r\nConnection: close\r\n\r\n";
+    char req[160];
+    snprintf(req, sizeof(req), "GET /ping?key=%s HTTP/1.0\r\nHost: phone\r\nConnection: close\r\n\r\n", key ? key : "");
     send(s, req, strlen(req), 0);
     fd_set rf; FD_ZERO(&rf); FD_SET(s, &rf);
     struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };
@@ -67,16 +83,25 @@ bool phone_helper_uninstall(void) {
     return ready;
 }
 
+bool phone_helper_ping_now(void) {
+    if (!adb_tcp_is_ready()) return false;
+    const char *ip = adb_tcp_get_current_ip();
+    if (!ip || !ip[0]) return false;
+    return ping_phone(ip, 8888, s_key);
+}
+
 static void helper_task(void *arg) {
     bool cleaned = false;
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(5000));
+        uint32_t now = (uint32_t)(esp_log_timestamp() / 1000);
+        if (!s_key[0] || (uint32_t)(now - s_last_rot) >= 20) new_key();
         bool tcp = adb_tcp_is_ready();
         if (tcp) {
             cleaned = false;
             const char *ip = adb_tcp_get_current_ip();
             if (ip && ip[0]) {
-                bool ok = ping_phone(ip, 8888);
+                bool ok = ping_phone(ip, 8888, s_key);
                 ESP_LOGD(TAG, "ping %s -> %d", ip, (int)ok);
             }
         } else if (adb_host_is_usb_plugged()) {
@@ -89,5 +114,6 @@ static void helper_task(void *arg) {
 }
 
 void phone_helper_start(void) {
+    new_key();
     xTaskCreatePinnedToCore(helper_task, "phone_helper", 4096, NULL, 3, NULL, 0);
 }

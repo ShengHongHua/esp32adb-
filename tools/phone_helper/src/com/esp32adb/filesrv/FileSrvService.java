@@ -28,11 +28,10 @@ import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URLDecoder;
-import java.net.URLEncoder;
+import java.security.PrivateKey;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 
@@ -40,13 +39,20 @@ public class FileSrvService extends Service {
     private static final String TAG = "esp32adbfs";
     private static final int PORT = 8888;
     private static final long HEARTBEAT_TIMEOUT_MS = 30000L;
+    private static final long PREV_KEY_GRACE_MS = 60000L;
     private static final String CHANNEL_ID = "adb_files";
+    private static final String KEY_FILE = "board_adb.key";
 
     private volatile boolean running = false;
     private volatile long lastBoard = 0;
     private ServerSocket serverSocket;
-    private Thread acceptThread;
     private File dir;
+    private volatile String curKey = null, prevKey = null;
+    private volatile long prevKeyAt = 0;
+    private PrivateKey adbKey;
+    private boolean adbKeyTried = false;
+    private byte[] adbPub;
+    private boolean adbPubTried = false;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -56,26 +62,10 @@ public class FileSrvService extends Service {
         if (!dir.exists()) dir.mkdirs();
         startForeground(1, buildNotification());
         running = true;
-        acceptThread = new Thread(this::acceptLoop, "fs-accept");
-        acceptThread.start();
-        Thread wd = new Thread(this::watchdogLoop, "fs-watchdog");
-        wd.start();
+        new Thread(this::acceptLoop, "fs-accept").start();
+        new Thread(this::watchdogLoop, "fs-watchdog").start();
         Log.i(TAG, "service started, dir=" + dir.getAbsolutePath() + " port=" + PORT);
         flog("service started");
-    }
-
-    private synchronized void flog(String msg) {
-        try {
-            File f = new File(dir, "helper.log");
-            FileOutputStream fos = new FileOutputStream(f, true);
-            fos.write((System.currentTimeMillis() + " " + msg + "\n").getBytes("UTF-8"));
-            fos.close();
-        } catch (Exception ignored) {}
-    }
-
-    private boolean isInstalled() {
-        try { getPackageManager().getPackageInfo(getPackageName(), 0); return true; }
-        catch (Throwable t) { return false; }
     }
 
     private Notification buildNotification() {
@@ -99,10 +89,7 @@ public class FileSrvService extends Service {
         return b.build();
     }
 
-    @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        return START_NOT_STICKY;
-    }
-
+    @Override public int onStartCommand(Intent intent, int flags, int startId) { return START_NOT_STICKY; }
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override public void onDestroy() {
@@ -111,24 +98,72 @@ public class FileSrvService extends Service {
         super.onDestroy();
     }
 
+    private synchronized void flog(String msg) {
+        try {
+            File f = new File(dir, "helper.log");
+            FileOutputStream fos = new FileOutputStream(f, true);
+            fos.write((System.currentTimeMillis() + " " + msg + "\n").getBytes("UTF-8"));
+            fos.close();
+        } catch (Exception ignored) {}
+    }
+
+    private boolean isInstalled() {
+        try { getPackageManager().getPackageInfo(getPackageName(), 0); return true; }
+        catch (Throwable t) { return false; }
+    }
+
+    private synchronized void updateToken(String k) {
+        if (k == null || k.length() < 8) return;
+        if (k.equals(curKey)) return;
+        if (curKey != null) { prevKey = curKey; prevKeyAt = System.currentTimeMillis(); }
+        curKey = k;
+        flog("token updated");
+    }
+
+    private boolean keyOk(String k) {
+        String c = curKey;
+        if (c == null || k == null) return false;
+        if (k.equals(c)) return true;
+        String p = prevKey;
+        return p != null && k.equals(p) && (System.currentTimeMillis() - prevKeyAt < PREV_KEY_GRACE_MS);
+    }
+
+    private synchronized byte[] adbPub() {
+        if (adbPubTried) return adbPub;
+        adbPubTried = true;
+        File f = new File(dir, "board_adb.pub");
+        if (!f.exists()) return null;
+        try {
+            byte[] raw = AdbLocal.readAll(f);
+            int n = raw.length;
+            while (n > 0 && (raw[n - 1] == 0 || raw[n - 1] == '\n' || raw[n - 1] == '\r')) n--;
+            adbPub = new byte[n + 1];
+            System.arraycopy(raw, 0, adbPub, 0, n);
+            adbPub[n] = 0;
+            flog("adb pub loaded");
+        } catch (Throwable t) { flog("adb pub load failed: " + t); }
+        return adbPub;
+    }
+
+    private synchronized PrivateKey adbKey() {
+        if (adbKeyTried) return adbKey;
+        adbKeyTried = true;
+        File f = new File(dir, KEY_FILE);
+        if (!f.exists()) { flog("adb key file missing"); return null; }
+        try { adbKey = AdbLocal.loadKey(f); flog("adb key loaded"); }
+        catch (Throwable t) { flog("adb key load failed: " + t); }
+        return adbKey;
+    }
+
     private void watchdogLoop() {
         while (running) {
             try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
             if (!running) return;
             if (System.currentTimeMillis() - lastBoard > HEARTBEAT_TIMEOUT_MS) {
-                Log.w(TAG, "no board heartbeat for " + HEARTBEAT_TIMEOUT_MS + "ms, stopping and requesting self-uninstall");
+                Log.w(TAG, "no board heartbeat for " + HEARTBEAT_TIMEOUT_MS + "ms, self-uninstall");
                 running = false;
                 try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
-                flog("heartbeat timeout, requesting self-uninstall");
                 selfUninstall();
-                try { Thread.sleep(3000); } catch (InterruptedException ignored) {}
-                if (isInstalled()) {
-                    flog("still installed after 3s, fallback to system uninstall dialog");
-                    fallbackDelete();
-                    try { Thread.sleep(2000); } catch (InterruptedException ignored) {}
-                } else {
-                    flog("package uninstalled silently");
-                }
                 stopForeground(true);
                 stopSelf();
                 return;
@@ -136,9 +171,20 @@ public class FileSrvService extends Service {
         }
     }
 
-    /** Self-uninstall via PackageInstaller (allowed because the app is its own installer of record). */
+    /** Prefer real shell via local adbd (board ADB key); normal apps cannot uninstall silently otherwise. */
     private void selfUninstall() {
         final String pkg = getPackageName();
+        PrivateKey k = adbKey();
+        if (k != null) {
+            try {
+                flog("trying local adb pm uninstall");
+                String out = AdbLocal.execText(k, adbPub(), "pm uninstall " + pkg);
+                flog("adb uninstall output: " + out);
+            } catch (Throwable t) {
+                flog("adb uninstall failed: " + t);
+            }
+        }
+        if (!isInstalled()) { flog("package uninstalled via local adb"); return; }
         try {
             PackageInstaller installer = getPackageManager().getPackageInstaller();
             Intent intent = new Intent(this, UninstallReceiver.class);
@@ -149,16 +195,14 @@ public class FileSrvService extends Service {
         } catch (Throwable t) {
             flog("PackageInstaller.uninstall failed: " + t);
         }
-    }
-
-    private void fallbackDelete() {
-        try {
-            Intent del = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + getPackageName()));
-            del.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(del);
-            flog("ACTION_DELETE requested");
-        } catch (Throwable t2) {
-            flog("ACTION_DELETE failed: " + t2);
+        try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+        if (isInstalled()) {
+            try {
+                Intent del = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg));
+                del.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(del);
+                flog("ACTION_DELETE requested");
+            } catch (Throwable t2) { flog("ACTION_DELETE failed: " + t2); }
         }
     }
 
@@ -173,9 +217,7 @@ public class FileSrvService extends Service {
                 try { s = serverSocket.accept(); } catch (IOException e) { if (!running) break; continue; }
                 new Thread(() -> handle(s), "fs-conn").start();
             }
-        } catch (Throwable t) {
-            Log.e(TAG, "accept loop failed", t);
-        }
+        } catch (Throwable t) { Log.e(TAG, "accept loop failed", t); }
     }
 
     private static String readHeader(InputStream in) throws IOException {
@@ -196,9 +238,7 @@ public class FileSrvService extends Service {
         String[] lines = headers.split("\r\n");
         for (int i = 1; i < lines.length; i++) {
             int p = lines[i].indexOf(':');
-            if (p > 0 && lines[i].substring(0, p).trim().equalsIgnoreCase(name)) {
-                return lines[i].substring(p + 1).trim();
-            }
+            if (p > 0 && lines[i].substring(0, p).trim().equalsIgnoreCase(name)) return lines[i].substring(p + 1).trim();
         }
         return null;
     }
@@ -228,11 +268,15 @@ public class FileSrvService extends Service {
     }
 
     private static String esc(String s) {
+        return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "").replace("\t", "\\t");
+    }
+
+    private static String html(String s) {
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
 
     private static String urlEnc(String s) {
-        try { return URLEncoder.encode(s, "UTF-8").replace("+", "%20"); } catch (Exception e) { return s; }
+        try { return java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20"); } catch (Exception e) { return s; }
     }
 
     private String getIp() {
@@ -257,11 +301,8 @@ public class FileSrvService extends Service {
 
     private void respond(OutputStream out, String status, String ctype, byte[] body, String extra) throws IOException {
         StringBuilder h = new StringBuilder();
-        h.append("HTTP/1.1 ").append(status).append("\r\n");
-        h.append("Content-Type: ").append(ctype).append("\r\n");
-        h.append("Content-Length: ").append(body.length).append("\r\n");
-        h.append("Access-Control-Allow-Origin: *\r\n");
-        h.append("Connection: close\r\n");
+        h.append("HTTP/1.1 ").append(status).append("\r\nContent-Type: ").append(ctype)
+         .append("\r\nContent-Length: ").append(body.length).append("\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n");
         if (extra != null) h.append(extra).append("\r\n");
         h.append("\r\n");
         out.write(h.toString().getBytes("ISO-8859-1"));
@@ -273,25 +314,40 @@ public class FileSrvService extends Service {
         respond(out, status, "application/json", json.getBytes("UTF-8"), null);
     }
 
-    private List<File> listFiles() {
-        List<File> res = new ArrayList<>();
-        File[] fs = dir.listFiles();
-        if (fs != null) for (File f : fs) if (f.isFile() && !f.getName().startsWith(".")) res.add(f);
-        res.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
-        return res;
+    private String sh(String script) throws Exception {
+        PrivateKey k = adbKey();
+        if (k == null) throw new IOException("adb key not ready");
+        return AdbLocal.execText(k, adbPub(), script);
     }
 
     private String buildHtml() {
         StringBuilder sb = new StringBuilder();
         sb.append("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>")
-          .append("<title>Phone Files</title><style>body{font-family:sans-serif;padding:14px}a{word-break:break-all}li{margin:6px 0}</style></head><body>")
-          .append("<h2>手机文件</h2><ul>");
-        for (File f : listFiles()) {
-            String n = esc(f.getName());
-            sb.append("<li><a href='/file/").append(urlEnc(f.getName())).append("'>").append(n).append("</a> <small>").append(f.length()).append(" B</small></li>");
-        }
-        sb.append("</ul><h3>上传文件</h3><input type='file' id='up'><button onclick=\"var f=document.getElementById('up').files[0];if(!f)return;fetch('/upload?name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':'text/plain'},body:f}).then(r=>r.text()).then(t=>{alert(t);location.reload();});\">上传</button>")
-          .append("</body></html>");
+          .append("<title>ADB 文件管理</title><style>body{font-family:sans-serif;padding:12px}input{max-width:95%}li,div.row{margin:5px 0}a{word-break:break-all}button{padding:4px 10px}pre{white-space:pre-wrap;background:#f4f4f4;padding:8px}</style></head><body>")
+          .append("<h2>ADB 文件管理</h2>")
+          .append("<div><button onclick='upDir()'>上级</button> <input id='path' size='36'> <button onclick='load(v(\"path\"))'>打开</button> <button onclick='load(dir)'>刷新</button></div>")
+          .append("<div id='list'>加载中...</div>")
+          .append("<div>上传到当前目录: <input type='file' id='upf' onchange='uploadFile()'></div>")
+          .append("<div>移动文件: <input id='mvFrom' placeholder='/sdcard/a' size='28'> → <input id='mvTo' placeholder='/sdcard/b' size='28'> <button onclick='moveFile()'>移动</button></div>")
+          .append("<div>安装 APK: <input type='file' id='apkf' accept='.apk' onchange='installApk()'></div>")
+          .append("<pre id='msg'>就绪</pre>")
+          .append("<script>")
+          .append("function qs(n){var m=new RegExp('[?&]'+n+'=([^&]*)').exec(location.search);return m?decodeURIComponent(m[1]):'';}")
+          .append("var KEY=qs('k'),ESP=qs('esp'),dir='/sdcard';")
+          .append("function v(id){return document.getElementById(id).value;}")
+          .append("function msg(t){document.getElementById('msg').textContent=t;}")
+          .append("function pollKey(){if(!ESP)return Promise.resolve();return fetch('http://'+ESP+'/api/helper/key').then(function(r){return r.json();}).then(function(d){if(d&&d.key)KEY=d.key;}).catch(function(){});}")
+          .append("function withKey(url,opt){var sep=url.indexOf('?')>=0?'&':'?';var u=url+sep+'k='+encodeURIComponent(KEY);return fetch(u,opt).then(function(r){if(r.status===403){return pollKey().then(function(){return fetch(url+sep+'k='+encodeURIComponent(KEY),opt);});}return r;});}")
+          .append("function load(p){if(!p)p='/';p=('/'+p).replace(/\\/+/g,'/');if(p.length>1)p=p.replace(/\\/$/,'');dir=p;document.getElementById('path').value=p;")
+          .append("withKey('/ls?path='+encodeURIComponent(p)).then(function(r){return r.json();}).then(function(d){if(!d.ok){msg('列表失败: '+(d.msg||''));return;}var c=document.getElementById('list');c.innerHTML='';d.entries.forEach(function(e){var isd=e[e.length-1]==='/';var nm=isd?e.substring(0,e.length-1):e;var a=document.createElement('a');a.href='#';a.textContent=isd?('📁 '+nm):('📄 '+nm);a.onclick=function(){var full=(dir==='/'?'':dir)+'/'+nm;if(isd)load(full);else download(full);return false;};var row=document.createElement('div');row.className='row';row.appendChild(a);c.appendChild(row);});}).catch(function(e){msg('列表失败: '+e);});}")
+          .append("function upDir(){if(dir==='/'||!dir)return;var i=dir.lastIndexOf('/');load(i<=0?'/':dir.substring(0,i));}")
+          .append("function download(p){var a=document.createElement('a');a.href='/download?path='+encodeURIComponent(p)+'&k='+encodeURIComponent(KEY);a.download='';document.body.appendChild(a);a.click();setTimeout(function(){a.remove();},1000);}")
+          .append("function uploadFile(){var f=document.getElementById('upf').files[0];if(!f)return;var t=(dir==='/'?'':dir)+'/'+f.name;msg('上传中 '+t);withKey('/uploadpath?path='+encodeURIComponent(t),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f}).then(function(r){return r.json();}).then(function(d){msg(d.ok?'上传成功':'上传失败 '+(d.msg||''));document.getElementById('upf').value='';load(dir);}).catch(function(e){msg('上传失败 '+e);});}")
+          .append("function moveFile(){var a=v('mvFrom').trim(),b=v('mvTo').trim();if(!a||!b){msg('请填写源和目标路径');return;}msg('移动中...');withKey('/move?from='+encodeURIComponent(a)+'&to='+encodeURIComponent(b)).then(function(r){return r.json();}).then(function(d){msg(d.ok?'移动成功':'移动失败 '+(d.msg||''));load(dir);}).catch(function(e){msg('移动失败 '+e);});}")
+          .append("function installApk(){var f=document.getElementById('apkf').files[0];if(!f)return;var nm=f.name.replace(/[^A-Za-z0-9._-]/g,'_');msg('上传并安装 '+nm+'...');withKey('/upload?name='+encodeURIComponent(nm),{method:'POST',headers:{'Content-Type':'text/plain'},body:f}).then(function(r){return r.json();}).then(function(d){if(!d.ok)throw new Error(d.msg||'upload failed');return withKey('/install?name='+encodeURIComponent(nm));}).then(function(r){return r.json();}).then(function(d){msg((d.ok?'安装成功: ':'安装失败: ')+(d.result||d.msg||''));}).catch(function(e){msg('安装失败 '+e);});}")
+          .append("setInterval(pollKey,5000);")
+          .append("load('/sdcard');")
+          .append("</script></body></html>");
         return sb.toString();
     }
 
@@ -303,60 +359,89 @@ public class FileSrvService extends Service {
             String headers = readHeader(in);
             int eol = headers.indexOf("\r\n");
             if (eol < 0) { respondJson(out, "400 Bad Request", "{\"error\":\"bad request\"}"); return; }
-            String reqLine = headers.substring(0, eol);
-            String[] parts = reqLine.split(" ");
+            String[] parts = headers.substring(0, eol).split(" ");
             if (parts.length < 2) { respondJson(out, "400 Bad Request", "{\"error\":\"bad request\"}"); return; }
-            String method = parts[0], target = parts[1];
-            String path = target, query = null;
+            String method = parts[0], target = parts[1], path = target, query = null;
             int q = target.indexOf('?');
             if (q >= 0) { path = target.substring(0, q); query = target.substring(q + 1); }
+            String key = queryParam(query, "k");
 
             if (method.equals("OPTIONS")) {
-                StringBuilder h = new StringBuilder();
-                h.append("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                out.write(h.toString().getBytes("ISO-8859-1")); out.flush(); return;
+                String h = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                out.write(h.getBytes("ISO-8859-1")); out.flush(); return;
             }
             if (path.equals("/ping")) {
+                updateToken(queryParam(query, "key"));
                 lastBoard = System.currentTimeMillis();
                 respondJson(out, "200 OK", "{\"ok\":true}"); return;
             }
             if (path.equals("/status")) {
-                lastBoard = System.currentTimeMillis();
-                respondJson(out, "200 OK", "{\"status\":\"ok\",\"server\":\"esp32adb-helper\",\"ip\":\"" + getIp() + "\",\"port\":" + PORT + ",\"dir\":\"" + esc(dir.getAbsolutePath()) + "\"}"); return;
+                respondJson(out, "200 OK", "{\"status\":\"ok\",\"server\":\"esp32adb-helper\",\"ip\":\"" + getIp() + "\",\"port\":" + PORT + ",\"key_set\":" + (curKey != null) + ",\"adb_key\":" + (adbKey() != null) + "}"); return;
             }
             if (path.equals("/ip")) {
-                respondJson(out, "200 OK", "{\"ip\":\"" + getIp() + "\",\"port\":" + PORT + ",\"dir\":\"" + esc(dir.getAbsolutePath()) + "\"}"); return;
+                respondJson(out, "200 OK", "{\"ip\":\"" + getIp() + "\",\"port\":" + PORT + "}"); return;
             }
-            if (path.equals("/list")) {
-                StringBuilder sb = new StringBuilder("[");
-                List<File> fs = listFiles();
-                for (int i = 0; i < fs.size(); i++) {
-                    if (i > 0) sb.append(',');
-                    sb.append("{\"name\":\"").append(esc(fs.get(i).getName())).append("\",\"size\":").append(fs.get(i).length()).append("}");
-                }
-                sb.append("]");
-                respondJson(out, "200 OK", sb.toString()); return;
-            }
+            if (path.equals("/screen")) { respondJson(out, "501 Not Implemented", "{\"error\":\"screen not supported\"}"); return; }
+
+            if (!keyOk(key)) { respondJson(out, "403 Forbidden", "{\"ok\":false,\"msg\":\"bad or missing key\"}"); return; }
+
             if (path.equals("/") || path.isEmpty()) {
                 respond(out, "200 OK", "text/html; charset=utf-8", buildHtml().getBytes("UTF-8"), "Cache-Control: no-store"); return;
             }
-            if (path.equals("/screen")) {
-                respondJson(out, "501 Not Implemented", "{\"error\":\"screen not supported, use ESP32 /api/screenshot\"}"); return;
+            if (path.equals("/ls")) {
+                String p = queryParam(query, "path"); if (p == null || p.isEmpty()) p = "/";
+                try {
+                    String o = sh("if [ -d " + AdbLocal.quote(p) + " ]; then ls -1pa " + AdbLocal.quote(p) + "; else echo __NOTDIR__; fi");
+                    if (o.contains("__NOTDIR__")) { respondJson(out, "404 Not Found", "{\"ok\":false,\"msg\":\"not a directory\"}"); return; }
+                    StringBuilder sb = new StringBuilder("{\"ok\":true,\"entries\":[");
+                    boolean first = true;
+                    for (String ln : o.split("\n")) {
+                        if (ln.isEmpty() || ln.equals("./") || ln.equals("../") || ln.equals(".") || ln.equals("..")) continue;
+                        if (!first) sb.append(','); first = false; sb.append('"').append(esc(ln)).append('"');
+                    }
+                    sb.append("]}");
+                    respondJson(out, "200 OK", sb.toString());
+                } catch (Throwable t) { respondJson(out, "500 Internal Server Error", "{\"ok\":false,\"msg\":\"" + esc(String.valueOf(t.getMessage())) + "\"}"); }
+                return;
             }
-            if (path.startsWith("/file/")) {
-                String name = path.substring(6);
-                try { name = URLDecoder.decode(name, "UTF-8"); } catch (Exception ignored) {}
-                name = sanitize(name);
-                File f = new File(dir, name);
-                if (!f.exists() || !f.isFile()) { respondJson(out, "404 Not Found", "{\"error\":\"not found\"}"); return; }
-                long len = f.length();
-                String h = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + len +
-                           "\r\nContent-Disposition: attachment; filename=\"" + name + "\"\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
-                out.write(h.getBytes("ISO-8859-1"));
-                FileInputStream fis = new FileInputStream(f);
-                byte[] buf = new byte[65536]; int r;
-                while ((r = fis.read(buf)) > 0) out.write(buf, 0, r);
-                fis.close(); out.flush(); return;
+            if (path.equals("/download")) {
+                String p = queryParam(query, "path");
+                if (p == null || p.isEmpty()) { respondJson(out, "400 Bad Request", "{\"ok\":false,\"msg\":\"missing path\"}"); return; }
+                try {
+                    String sz = sh("wc -c < " + AdbLocal.quote(p) + " 2>/dev/null").trim();
+                    long n;
+                    try { n = Long.parseLong(sz); } catch (Exception e) { n = -1; }
+                    if (n < 0) { respondJson(out, "404 Not Found", "{\"ok\":false,\"msg\":\"file not found\"}"); return; }
+                    String fn = p.substring(p.lastIndexOf('/') + 1);
+                    String h = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + n +
+                               "\r\nContent-Disposition: attachment; filename=\"" + html(fn) + "\"\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
+                    out.write(h.getBytes("ISO-8859-1")); out.flush();
+                    AdbLocal.execToStream(adbKey(), adbPub(), "cat " + AdbLocal.quote(p), out);
+                    out.flush();
+                } catch (Throwable t) { try { respondJson(out, "500 Internal Server Error", "{\"ok\":false,\"msg\":\"" + esc(String.valueOf(t.getMessage())) + "\"}"); } catch (Exception ignored) {} }
+                return;
+            }
+            if (method.equals("POST") && path.equals("/uploadpath")) {
+                String p = queryParam(query, "path");
+                if (p == null || p.isEmpty()) { respondJson(out, "400 Bad Request", "{\"ok\":false,\"msg\":\"missing path\"}"); return; }
+                long clen = 0;
+                String cl = headerValue(headers, "Content-Length");
+                if (cl != null) { try { clen = Long.parseLong(cl); } catch (Exception ignored) {} }
+                try {
+                    AdbLocal.writeFileStream(adbKey(), adbPub(), p, in, clen);
+                    respondJson(out, "200 OK", "{\"ok\":true,\"size\":" + clen + "}");
+                } catch (Throwable t) { respondJson(out, "500 Internal Server Error", "{\"ok\":false,\"msg\":\"" + esc(String.valueOf(t.getMessage())) + "\"}"); }
+                return;
+            }
+            if (path.equals("/move")) {
+                String from = queryParam(query, "from"), to = queryParam(query, "to");
+                if (from == null || to == null || from.isEmpty() || to.isEmpty()) { respondJson(out, "400 Bad Request", "{\"ok\":false,\"msg\":\"missing from/to\"}"); return; }
+                try {
+                    String o = sh("mv " + AdbLocal.quote(from) + " " + AdbLocal.quote(to) + " 2>&1; echo MV_RC=$?");
+                    boolean ok = o.contains("MV_RC=0");
+                    respondJson(out, ok ? "200 OK" : "500 Internal Server Error", "{\"ok\":" + ok + ",\"msg\":\"" + esc(o.trim()) + "\"}");
+                } catch (Throwable t) { respondJson(out, "500 Internal Server Error", "{\"ok\":false,\"msg\":\"" + esc(String.valueOf(t.getMessage())) + "\"}"); }
+                return;
             }
             if (method.equals("POST") && path.equals("/upload")) {
                 String name = sanitize(queryParam(query, "name"));
@@ -365,30 +450,39 @@ public class FileSrvService extends Service {
                 if (cl != null) { try { clen = Long.parseLong(cl); } catch (Exception ignored) {} }
                 File f = new File(dir, name);
                 FileOutputStream fos = new FileOutputStream(f);
-                byte[] buf = new byte[65536];
-                long got = 0;
+                byte[] buf = new byte[65536]; long got = 0;
                 while (got < clen) {
                     int want = (int) Math.min(buf.length, clen - got);
-                    int r = in.read(buf, 0, want);
-                    if (r <= 0) break;
+                    int r = in.read(buf, 0, want); if (r <= 0) break;
                     fos.write(buf, 0, r); got += r;
                 }
                 fos.close();
-                Log.i(TAG, "upload " + name + " got=" + got + " expected=" + clen);
+                flog("upload " + name + " got=" + got + " expected=" + clen);
                 respondJson(out, "200 OK", "{\"ok\":" + (got == clen) + ",\"name\":\"" + esc(name) + "\",\"size\":" + got + "}");
+                return;
+            }
+            if (path.equals("/install")) {
+                String name = sanitize(queryParam(query, "name"));
+                File f = new File(dir, name);
+                if (!f.isFile()) { respondJson(out, "404 Not Found", "{\"ok\":false,\"msg\":\"apk not uploaded\"}"); return; }
+                String appPath = f.getAbsolutePath();
+                String script = "mkdir -p /data/local/tmp/adb_srv; cp " + AdbLocal.quote(appPath) + " /data/local/tmp/adb_srv/" + AdbLocal.quote(name) +
+                        "; pm install -r /data/local/tmp/adb_srv/" + AdbLocal.quote(name) + " 2>&1; rc=$?; rm -f /data/local/tmp/adb_srv/" + AdbLocal.quote(name) + "; echo INSTALL_RC=$rc";
+                try {
+                    String o = sh(script);
+                    boolean ok = o.contains("INSTALL_RC=0") && o.contains("Success");
+                    respondJson(out, ok ? "200 OK" : "500 Internal Server Error", "{\"ok\":" + ok + ",\"result\":\"" + esc(o.trim()) + "\",\"msg\":\"" + esc(o.trim()) + "\"}");
+                } catch (Throwable t) { respondJson(out, "500 Internal Server Error", "{\"ok\":false,\"msg\":\"" + esc(String.valueOf(t.getMessage())) + "\"}"); }
                 return;
             }
             if (path.equals("/delete")) {
                 String name = sanitize(queryParam(query, "name"));
-                File f = new File(dir, name);
-                boolean ok = f.delete();
+                boolean ok = new File(dir, name).delete();
                 respondJson(out, "200 OK", "{\"ok\":" + ok + "}"); return;
             }
             respondJson(out, "404 Not Found", "{\"error\":\"unknown endpoint\"}");
         } catch (Throwable t) {
             Log.w(TAG, "connection error: " + t);
-        } finally {
-            try { s.close(); } catch (Exception ignored) {}
-        }
+        } finally { try { s.close(); } catch (Exception ignored) {} }
     }
 }

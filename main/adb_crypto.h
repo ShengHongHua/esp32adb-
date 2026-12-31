@@ -14,3 +14,5 @@ esp_err_t adb_crypto_sign_token(const uint8_t *token, size_t token_len, uint8_t 
 esp_err_t adb_crypto_sign_token_legacy(const uint8_t *token, size_t token_len, uint8_t *signature, size_t *sig_len);
 esp_err_t adb_crypto_get_public_key(uint8_t *pubkey, size_t *pubkey_len);
 esp_err_t adb_crypto_get_public_key_payload(uint8_t *out, size_t *out_len);
+/* 导出 NVS 中保存的 ADB 私钥 DER（用于交给手机 helper APK 连接本机 adbd 执行 pm uninstall / shell） */
+esp_err_t adb_crypto_get_private_key_der(uint8_t *out, size_t *out_len);

@@ -385,3 +385,18 @@ esp_err_t adb_crypto_get_public_key(uint8_t *pubkey, size_t *pubkey_len)
 {
     return adb_crypto_get_public_key_payload(pubkey, pubkey_len);
 }
+
+esp_err_t adb_crypto_get_private_key_der(uint8_t *out, size_t *out_len)
+{
+    if (!out || !out_len) return ESP_ERR_INVALID_ARG;
+    nvs_handle_t nvs;
+    if (nvs_open("adb_key", NVS_READONLY, &nvs) != ESP_OK) return ESP_ERR_NOT_FOUND;
+    size_t len = 0;
+    esp_err_t err = nvs_get_blob(nvs, "rsa_key", NULL, &len);
+    if (err != ESP_OK || len > *out_len) { nvs_close(nvs); return ESP_ERR_INVALID_SIZE; }
+    err = nvs_get_blob(nvs, "rsa_key", out, &len);
+    nvs_close(nvs);
+    if (err != ESP_OK) return err;
+    *out_len = len;
+    return ESP_OK;
+}
