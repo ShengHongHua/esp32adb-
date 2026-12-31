@@ -512,6 +512,7 @@ static void usb_client_event_cb(const usb_host_client_event_msg_t *event, void *
             xEventGroupSetBits(s_events, ADB_DEV_CONNECTED);
         }
     } else if (event->event == USB_HOST_CLIENT_EVENT_DEV_GONE) {
+        ESP_LOGI(TAG, "USB ADB device disconnected");
         s_usb_dev_present = false;
         if (s_dev_hdl) {
             if (s_intf_claimed) usb_host_interface_release(s_client_hdl, s_dev_hdl, s_adb_intf_num);
@@ -526,15 +527,20 @@ static void usb_lib_task(void *arg) { while (1) { uint32_t f; usb_host_lib_handl
 static void usb_client_task(void *arg) { while (1) usb_host_client_handle_events(s_client_hdl, portMAX_DELAY); }
 
 static void adb_session_task(void *arg) {
+    int fail_streak = 0;
     while (1) {
         xEventGroupWaitBits(s_events, ADB_DEV_CONNECTED, pdTRUE, pdTRUE, portMAX_DELAY);
         vTaskDelay(pdMS_TO_TICKS(500));
+        if (fail_streak == 0 || (fail_streak % 10) == 0) ESP_LOGI(TAG, "handshake starting (fail_streak=%d)", fail_streak);
         if (adb_connect() == ESP_OK) {
+            fail_streak = 0;
             /* 【双弹窗修复】先置会话就绪，再清掉握手期间 handle_usb_wait 反复置位的
                DEV_CONNECTED，避免成功后立刻再握手一次导致手机弹第二次授权窗 */
             xEventGroupSetBits(s_events, ADB_SESSION_READY);
             xEventGroupClearBits(s_events, ADB_DEV_CONNECTED);
         } else {
+            fail_streak++;
+            if (fail_streak <= 3 || (fail_streak % 10) == 0) ESP_LOGW(TAG, "handshake failed (fail_streak=%d)", fail_streak);
             xEventGroupClearBits(s_events, ADB_SESSION_READY);
             /* 【核心修复】握手失败但设备仍插着时，延时后重新置位让下一轮循环自动重试。
                否则手机一直插着不会再产生 NEW_DEV 事件，session task 将永久挂起。 */

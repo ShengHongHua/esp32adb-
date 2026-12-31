@@ -89,7 +89,7 @@ static void rr_mod_n(const uint8_t *n_le, uint8_t *rr_le)
 
 static void fill_key_attrs(psa_key_attributes_t *attr, bool with_bits)
 {
-    psa_set_key_usage_flags(attr, PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_EXPORT);
+    psa_set_key_usage_flags(attr, PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_VERIFY_HASH | PSA_KEY_USAGE_EXPORT);
     psa_set_key_algorithm(attr, ADB_SIG_ALG);
     psa_set_key_type(attr, PSA_KEY_TYPE_RSA_KEY_PAIR);
     if (with_bits) psa_set_key_bits(attr, ADB_KEY_BITS);
@@ -102,6 +102,20 @@ static bool key_id_is_rsa2048(mbedtls_svc_key_id_t id)
     bool ok = (psa_get_key_bits(&a) == ADB_KEY_BITS);
     psa_reset_key_attributes(&a);
     return ok;
+}
+
+/* 对导入的密钥做一次真实的签名/验签自检，确认私钥与其公钥匹配且可用 */
+static bool key_id_self_test(mbedtls_svc_key_id_t id)
+{
+    static const uint8_t digest[20] = {
+        0x5a,0x1f,0x3c,0x77,0x91,0x02,0xbe,0x44,0x0d,0x68,
+        0xa9,0x33,0xce,0x10,0x85,0x6b,0x21,0xf4,0x9c,0x07
+    };
+    uint8_t sig[ADB_N_BYTES];
+    size_t sig_len = 0;
+    if (psa_sign_hash(id, ADB_SIG_ALG, digest, sizeof(digest), sig, sizeof(sig), &sig_len) != PSA_SUCCESS) return false;
+    if (psa_verify_hash(id, ADB_SIG_ALG, digest, sizeof(digest), sig, sig_len) != PSA_SUCCESS) return false;
+    return true;
 }
 
 esp_err_t adb_crypto_init(void)
@@ -125,7 +139,7 @@ esp_err_t adb_crypto_init(void)
                 mbedtls_svc_key_id_t tmp = MBEDTLS_SVC_KEY_ID_INIT;
                 st = psa_import_key(&attr, der, der_len, &tmp);
                 if (st == PSA_SUCCESS) {
-                    if (key_id_is_rsa2048(tmp)) { s_key_id = tmp; loaded = true; }
+                    if (key_id_is_rsa2048(tmp) && key_id_self_test(tmp)) { s_key_id = tmp; loaded = true; }
                     else psa_destroy_key(tmp);
                 }
                 if (!loaded) {
@@ -135,7 +149,7 @@ esp_err_t adb_crypto_init(void)
                         fill_key_attrs(&a2, false);
                         mbedtls_svc_key_id_t tmp2 = MBEDTLS_SVC_KEY_ID_INIT;
                         if (mbedtls_pk_import_into_psa(&pk, &a2, &tmp2) == 0) {
-                            if (key_id_is_rsa2048(tmp2)) { s_key_id = tmp2; loaded = true; }
+                            if (key_id_is_rsa2048(tmp2) && key_id_self_test(tmp2)) { s_key_id = tmp2; loaded = true; }
                             else psa_destroy_key(tmp2);
                         }
                     }
@@ -168,6 +182,10 @@ esp_err_t adb_crypto_init(void)
         }
         free(exp);
     }
+    if (!key_id_self_test(s_key_id)) {
+        ESP_LOGE(TAG, "generated key failed sign/verify self-test");
+        return ESP_FAIL;
+    }
     s_key_ready = true;
     return ESP_OK;
 }
@@ -176,7 +194,6 @@ esp_err_t adb_crypto_init(void)
    启动时用它判断是否需要先走彩蛋流程重新生成密钥。 */
 bool adb_crypto_has_valid_key(void)
 {
-    if (s_key_ready) return true;
     if (psa_crypto_init() != PSA_SUCCESS) return false;
     nvs_handle_t nvs;
     size_t der_len = 0;
@@ -191,7 +208,7 @@ bool adb_crypto_has_valid_key(void)
                 fill_key_attrs(&attr, false);
                 mbedtls_svc_key_id_t tmp = MBEDTLS_SVC_KEY_ID_INIT;
                 if (psa_import_key(&attr, der, der_len, &tmp) == PSA_SUCCESS) {
-                    ok = key_id_is_rsa2048(tmp);
+                    ok = key_id_is_rsa2048(tmp) && key_id_self_test(tmp);
                     psa_destroy_key(tmp);
                 }
                 if (!ok) {
@@ -201,7 +218,7 @@ bool adb_crypto_has_valid_key(void)
                         fill_key_attrs(&a2, false);
                         mbedtls_svc_key_id_t tmp2 = MBEDTLS_SVC_KEY_ID_INIT;
                         if (mbedtls_pk_import_into_psa(&pk, &a2, &tmp2) == 0) {
-                            ok = key_id_is_rsa2048(tmp2);
+                            ok = key_id_is_rsa2048(tmp2) && key_id_self_test(tmp2);
                             psa_destroy_key(tmp2);
                         }
                     }
@@ -211,7 +228,8 @@ bool adb_crypto_has_valid_key(void)
         }
         nvs_close(nvs);
     }
-    if (!ok) ESP_LOGW(TAG, "no valid RSA-2048 key in NVS (len=%u)", (unsigned)der_len);
+    if (!ok) ESP_LOGW(TAG, "NVS key validation failed (len=%u, import/bits/sign-verify)", (unsigned)der_len);
+    else ESP_LOGI(TAG, "NVS key validation OK (RSA-2048, sign/verify self-test passed)");
     free(der);
     return ok;
 }

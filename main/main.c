@@ -437,8 +437,13 @@ static bool run_keygen_easter_egg(bool apply_now) {
     }
     TickType_t t0 = xTaskGetTickCount();
     bool ok = (adb_crypto_regenerate() == ESP_OK);
+    if (ok) {
+        /* 【密钥正确性】生成后回读 NVS：可导入、RSA-2048 位数、签名/验签自检通过 */
+        ok = adb_crypto_has_valid_key();
+        ESP_LOGI(TAG, "key egg: stored-key verify %s", ok ? "OK" : "FAILED");
+    }
     if (ok && apply_now) ok = (adb_crypto_init() == ESP_OK);
-    ESP_LOGI(TAG, "key egg: generate %s in %d ms", ok ? "ok" : "fail",
+    ESP_LOGI(TAG, "key egg: generate+verify %s in %d ms", ok ? "ok" : "fail",
              (int)((xTaskGetTickCount() - t0) * portTICK_PERIOD_MS));
     s_egg_key_ok = ok;
     s_egg_key_done = true;
