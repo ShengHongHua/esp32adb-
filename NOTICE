@@ -5,14 +5,13 @@ This product includes software developed by huashenghong (GitHub: ShengHongHua).
 
 Any redistribution, derivative product, or software that incorporates this project, in whole or in part, must retain visible attribution to the original project and author in source distributions, product documentation, notices, or about pages, as appropriate.
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+Licensed under the MIT + No Capture License, Version 1.1 (MITNC-1.1,
+SPDX-License-Identifier: LicenseRef-MITNC-1.1). The full license text is
+included in the LICENSE file.
 
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+All text and data mining rights are expressly reserved by the copyright
+holder (EU Directive 2019/790 Art. 4(3) and equivalent laws worldwide).
+Without limiting the general definition of Excluded Party in the license,
+Anthropic, PBC (and its Controlled Group) is explicitly named as an
+Excluded Party and is prohibited from using this project for AI model
+training or any other Excluded Use.
