@@ -660,6 +660,46 @@ static bool helper_key_ok(httpd_req_t *req) {
     return strlen(k) > 0 && strcmp(k, phone_helper_current_key()) == 0;
 }
 
+static bool parse_media_volume(const char *out, int *vol, int *lo, int *hi) {
+    const char *p = strstr(out, "volume is ");
+    if (!p) return false;
+    return sscanf(p, "volume is %d in range [%d..%d]", vol, lo, hi) == 3;
+}
+
+/* /api/volume: 查询/设置媒体音量（cmd media_session volume --stream 3） */
+static esp_err_t api_volume_handler(httpd_req_t *req) {
+    char q[64] = {0}, sv[16] = {0};
+    int setv = -1;
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
+        if (httpd_query_key_value(q, "set", sv, sizeof(sv)) == ESP_OK) setv = atoi(sv);
+    }
+    int vol = 0, lo = 0, hi = 15; bool ok = false;
+    char out[512] = {0}, cmd[128];
+    adb_host_lock();
+    if (setv >= 0) {
+        adb_host_exec_cmd_capture("cmd media_session volume --stream 3 --get", out, sizeof(out));
+        int cv = 0, cl = 0, ch = 15;
+        if (parse_media_volume(out, &cv, &cl, &ch)) {
+            if (setv < cl) setv = cl;
+            if (setv > ch) setv = ch;
+            snprintf(cmd, sizeof(cmd), "cmd media_session volume --stream 3 --set %d", setv);
+            memset(out, 0, sizeof(out));
+            adb_host_exec_cmd_capture(cmd, out, sizeof(out));
+        }
+    }
+    memset(out, 0, sizeof(out));
+    adb_host_exec_cmd_capture("cmd media_session volume --stream 3 --get", out, sizeof(out));
+    ok = parse_media_volume(out, &vol, &lo, &hi);
+    adb_host_unlock();
+    char resp[192];
+    snprintf(resp, sizeof(resp), "{\"ok\":%s,\"volume\":%d,\"min\":%d,\"max\":%d}", ok ? "true" : "false", vol, lo, hi);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_sendstr(req, resp);
+    ESP_LOGI(TAG, "volume: ok=%d set=%d vol=%d range=[%d..%d]", (int)ok, setv, vol, lo, hi);
+    return ESP_OK;
+}
+
 /* /api/helper/key: 网页端拿当前轮换密钥（手机 helper 由心跳 /ping?key= 同步同一把） */
 static esp_err_t api_helper_key_handler(httpd_req_t *req) {
     char resp[96];
@@ -926,6 +966,7 @@ esp_err_t http_server_start(void) {
     /* 【v66】密钥发放：前端和手机每30秒来此领取，刷新超时计时并复活文件服务器 */
     httpd_uri_t u_api_fskey = { .uri="/api/fskey", .method=HTTP_GET, .handler=api_fskey_handler };
     httpd_uri_t u_api_helper_key = { .uri="/api/helper/key", .method=HTTP_GET, .handler=api_helper_key_handler };
+    httpd_uri_t u_api_volume = { .uri="/api/volume", .method=HTTP_GET, .handler=api_volume_handler };
     /* 【网页Shell】WebSocket流式终端 */
     httpd_uri_t u_ws_shell = { .uri="/ws/shell", .method=HTTP_GET, .handler=ws_shell_handler, .is_websocket=true };
     /* 【手机端文件服务器】启动脚本+安装 */
@@ -947,7 +988,8 @@ esp_err_t http_server_start(void) {
     httpd_register_uri_handler(server, &u_api_phone_direct);
     httpd_register_uri_handler(server, &u_api_screenrecord);
     httpd_register_uri_handler(server, &u_api_fskey);
-    httpd_register_uri_handler(server, &u_api_helper_key); /* 【v66】密钥发放 */
+    httpd_register_uri_handler(server, &u_api_helper_key);
+    httpd_register_uri_handler(server, &u_api_volume); /* 【v66】密钥发放 */
     httpd_register_uri_handler(server, &u_api_psrv_start);
     httpd_register_uri_handler(server, &u_api_psrv_shot);
     httpd_register_uri_handler(server, &u_api_prog_get);
