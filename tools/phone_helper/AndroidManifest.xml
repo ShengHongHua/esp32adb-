@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.esp32adb.filesrv">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="31" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <application
+        android:label="ADB Files"
+        android:allowBackup="false"
+        android:debuggable="false">
+        <activity
+            android:name=".Starter"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance" />
+        <service
+            android:name=".FileSrvService"
+            android:exported="false" />
+        <receiver
+            android:name=".UninstallReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

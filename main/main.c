@@ -31,6 +31,7 @@
 #include "esp_event.h"
 #include "lwip/ip4_addr.h"
 #include "uart_console.h"
+#include "phone_helper.h"
 #include <stdlib.h>
 
 static const char *TAG = "MAIN";
@@ -781,6 +782,7 @@ void app_main(void) {
     xTaskCreatePinnedToCore(fs_key_guard_task, "fs_key_guard", 4096, NULL, 3, NULL, 1); /* 【v66】看门狗 */
     ESP_LOGI(TAG, "=== adb_remote_v2 boot ===");
     uart_console_start(); /* 【临时】串口控制台，交付前验证用 */
+    phone_helper_start(); /* helper APK 心跳保活/清理 */
 
     /* 【v67】REPL命令（运行在独立任务）通过此变量请求主循环改状态。
        必须在 g_app_state=s_state 之前处理，否则会被旧 s_state 覆盖。 */
@@ -992,6 +994,7 @@ void app_main(void) {
                             xTaskCreatePinnedToCore(cmd_exec_task, "cmd_exec", 4096, NULL, 5, NULL, 1); /* 【v64】钉Core 1 */
                         }
                     } else if (ev == BTN_EVT_LONG) {
+                        phone_helper_uninstall(); /* 退出无线调试时静默删除手机 helper APK */
                         adb_tcp_stop(); 
                         auto_discover_stop();
                         s_bootstrap_mode = false; 

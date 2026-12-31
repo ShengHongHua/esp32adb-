@@ -527,8 +527,9 @@ static esp_err_t api_fskey_handler(httpd_req_t *req) {
 }
 
 /* 【手机端文件服务器】嵌入的脚本二进制 */
-extern const char phone_server_sh_start[] asm("_binary_phone_server_sh_start");
-extern const char phone_server_sh_end[]   asm("_binary_phone_server_sh_end");
+extern const unsigned char phone_helper_apk_start[] asm("_binary_phone_helper_apk_start");
+extern const unsigned char phone_helper_apk_end[]   asm("_binary_phone_helper_apk_end");
+#define PHONE_HELPER_DIR "/storage/emulated/0/Android/data/com.esp32adb.filesrv/files/adb_srv"
 
 static bool s_phone_srv_running = false;
 static char s_phone_ip[64] = {0};
@@ -547,33 +548,35 @@ static bool phone_port_open(const char *ip, int port) {
     return ok;
 }
 
-/* /api/phone_srv/start: 推脚本到手机并启动 nc HTTP server */
+/* /api/phone_srv/start: 推送并安装 helper APK，隐形启动手机端 8888 HTTP 文件服务器 */
 static esp_err_t api_phone_srv_start_handler(httpd_req_t *req) {
-    ESP_LOGI(TAG, "phone_srv start: begin (running=%d ip=%s)", (int)s_phone_srv_running, s_phone_ip);
-    if (s_phone_srv_running && phone_port_open(s_phone_ip, s_phone_port)) {
-        char resp[192];
-        snprintf(resp, sizeof(resp), "{\"ok\":true,\"phone_ip\":\"%s\",\"port\":%d}", s_phone_ip, s_phone_port);
-        httpd_resp_set_type(req, "application/json");
-        httpd_resp_sendstr(req, resp);
-        return ESP_OK;
+    char ip_out[64] = {0}, tmp[128] = {0}, inst[512] = {0};
+    bool pto = false;
+    adb_host_lock();
+    /* 1. 取手机 IP；若 helper 已在运行则直接返回，避免重复重装 */
+    adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", ip_out, sizeof(ip_out));
+    for (int i = 0; ip_out[i]; i++) if (ip_out[i] == '\n' || ip_out[i] == '\r') { ip_out[i] = 0; break; }
+    if (strlen(ip_out) >= 7 && phone_port_open(ip_out, s_phone_port)) {
+        strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);
+        s_phone_srv_running = true;
+        adb_host_unlock();
+        ESP_LOGI(TAG, "phone_srv start: helper already running at %s:%d", s_phone_ip, s_phone_port);
+        char r[192]; snprintf(r, sizeof(r), "{\"ok\":true,\"phone_ip\":\"%s\",\"port\":%d}", s_phone_ip, s_phone_port);
+        httpd_resp_set_type(req, "application/json"); httpd_resp_sendstr(req, r); return ESP_OK;
     }
     s_phone_srv_running = false;
-    adb_host_lock();
-    char tmp[128] = {0};
-    /* 1. 创建目录 */
+    /* 2. 创建目录 */
     esp_err_t rcm = adb_host_exec_cmd_capture("mkdir -p /data/local/tmp/adb_srv", tmp, sizeof(tmp));
-    ESP_LOGI(TAG, "phone_srv start: mkdir rc=%d out='%s'", (int)rcm, tmp);
-    /* 2. 推送脚本（TEXT 方式会附结尾 NUL，剥掉） */
-    size_t script_len = phone_server_sh_end - phone_server_sh_start;
-    while (script_len > 0 && phone_server_sh_start[script_len - 1] == '\0') script_len--;
-    esp_err_t po = adb_sync_push_open("/data/local/tmp/adb_srv/server.sh");
-    ESP_LOGI(TAG, "phone_srv start: push_open rc=%d script_len=%u", (int)po, (unsigned)script_len);
+    ESP_LOGI(TAG, "phone_srv start: mkdir rc=%d", (int)rcm);
+    /* 3. 推送嵌入的 helper APK */
+    size_t apk_len = (size_t)(phone_helper_apk_end - phone_helper_apk_start);
+    esp_err_t po = adb_sync_push_open("/data/local/tmp/adb_srv/helper.apk");
+    ESP_LOGI(TAG, "phone_srv start: push_open rc=%d apk_len=%u", (int)po, (unsigned)apk_len);
     if (po == ESP_OK) {
-        bool wfail = false;
-        size_t off = 0;
-        while (off < script_len) {
-            size_t chunk = script_len - off > SYNC_DATA_MAX ? SYNC_DATA_MAX : script_len - off;
-            esp_err_t we = adb_sync_push_write((const uint8_t *)phone_server_sh_start + off, chunk);
+        bool wfail = false; size_t off = 0;
+        while (off < apk_len) {
+            size_t chunk = apk_len - off > SYNC_DATA_MAX ? SYNC_DATA_MAX : apk_len - off;
+            esp_err_t we = adb_sync_push_write(phone_helper_apk_start + off, chunk);
             if (we != ESP_OK) { ESP_LOGE(TAG, "phone_srv start: push_write failed at %u rc=%d", (unsigned)off, (int)we); wfail = true; break; }
             off += chunk;
         }
@@ -582,70 +585,47 @@ static esp_err_t api_phone_srv_start_handler(httpd_req_t *req) {
         if (pc != ESP_OK) {
             adb_host_unlock();
             httpd_resp_set_type(req, "application/json");
-            httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"push script failed\"}");
+            httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"push helper apk failed\"}");
             return ESP_OK;
         }
     } else {
         adb_host_unlock();
         httpd_resp_set_type(req, "application/json");
-        httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"push script failed\"}");
+        httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"open helper apk failed\"}");
         return ESP_OK;
     }
-    /* 3. chmod + 后台启动 */
-    esp_err_t rcc = adb_host_exec_cmd_capture("chmod 755 /data/local/tmp/adb_srv/server.sh", tmp, sizeof(tmp));
-    ESP_LOGI(TAG, "phone_srv start: chmod rc=%d out='%s'", (int)rcc, tmp);
-    char tools[256] = {0};
-    adb_host_exec_cmd_capture("echo -n 'nohup='; command -v nohup; echo -n 'setsid='; command -v setsid; echo -n 'mkfifo='; command -v mkfifo; sh -n /data/local/tmp/adb_srv/server.sh 2>&1; echo SYNRC=$?", tools, sizeof(tools));
-    ESP_LOGI(TAG, "phone_srv start: tools/syntax: %s", tools);
-    /* 【保活】先杀旧实例：模式用 [.]/[8] 避免 pkill 匹配到本命令自身；
-       杀旧与启动分两条命令，避免 fast 发送遗留的 CLSE 污染下一条命令 */
-    esp_err_t rck = adb_host_exec_cmd_capture("pkill -f 'adb_srv/server[.]sh' 2>/dev/null; pkill -f 'toybox nc -l -p 888[8]' 2>/dev/null; true", tmp, sizeof(tmp));
-    ESP_LOGI(TAG, "phone_srv start: kill old rc=%d", (int)rck);
-    vTaskDelay(pdMS_TO_TICKS(500));
-    /* 用忽略 SIGHUP 的子 shell 启动（不依赖 nohup 是否存在）；否则 adb shell 结束的 SIGHUP 可能杀掉服务 */
-    esp_err_t rcl = adb_host_exec_cmd_capture("( trap '' HUP; exec sh /data/local/tmp/adb_srv/server.sh 8888 ) </dev/null >/data/local/tmp/adb_srv/srv.log 2>&1 &", tmp, sizeof(tmp));
-    ESP_LOGI(TAG, "phone_srv start: launch rc=%d", (int)rcl);
-    vTaskDelay(pdMS_TO_TICKS(2500));
-    /* 4. 获取手机 IP */
-    char ip_out[128] = {0};
-    esp_err_t rci = adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", ip_out, sizeof(ip_out));
-    ESP_LOGI(TAG, "phone_srv start: ip route rc=%d out='%s'", (int)rci, ip_out);
-    /* 去掉换行 */
-    for (int i = 0; ip_out[i]; i++) { if (ip_out[i] == '\n' || ip_out[i] == '\r') { ip_out[i] = 0; break; } }
-    if (strlen(ip_out) == 0) {
-        esp_err_t rcf = adb_host_exec_cmd_capture("ifconfig wlan0 2>/dev/null | grep 'inet ' | awk '{print $2}' | head -1", ip_out, sizeof(ip_out));
-        ESP_LOGI(TAG, "phone_srv start: ifconfig fallback rc=%d out='%s'", (int)rcf, ip_out);
-        for (int i = 0; ip_out[i]; i++) { if (ip_out[i] == '\n' || ip_out[i] == '\r') { ip_out[i] = 0; break; } }
+    /* 4. 安装（installer of record 指向自身，便于后续管理） */
+    esp_err_t rin = adb_host_exec_cmd_capture("pm install -r -i com.esp32adb.filesrv /data/local/tmp/adb_srv/helper.apk", inst, sizeof(inst));
+    ESP_LOGI(TAG, "phone_srv start: install rc=%d out='%s'", (int)rin, inst);
+    /* 5. 隐形启动服务 */
+    esp_err_t rsta = adb_host_exec_cmd_capture("am start -n com.esp32adb.filesrv/.Starter", tmp, sizeof(tmp));
+    ESP_LOGI(TAG, "phone_srv start: am start rc=%d out='%s'", (int)rsta, tmp);
+    /* 6. 再取一次 IP（首次可能 ADB 尚未完全就绪） */
+    if (strlen(ip_out) < 7) {
+        adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", ip_out, sizeof(ip_out));
+        for (int i = 0; ip_out[i]; i++) if (ip_out[i] == '\n' || ip_out[i] == '\r') { ip_out[i] = 0; break; }
     }
-    /* 【自检】确认脚本真的起来了（日志里出现 READY 标记） */
-    char srv_chk[128] = {0};
-    esp_err_t rcg = adb_host_exec_cmd_capture("grep -q PHONE_SRV_READY /data/local/tmp/adb_srv/srv.log 2>/dev/null && echo SRV_UP", srv_chk, sizeof(srv_chk));
-    ESP_LOGI(TAG, "phone_srv start: srv.log check rc=%d out='%s'", (int)rcg, srv_chk);
-    char srvlog[512] = {0};
-    adb_host_exec_cmd_capture("cat /data/local/tmp/adb_srv/srv.log 2>/dev/null | tail -c 400", srvlog, sizeof(srvlog));
-    ESP_LOGI(TAG, "phone_srv start: srv.log tail: %s", srvlog);
-    adb_host_exec_cmd_capture("ps -A | grep -E 'server[.]sh|toybox nc' | head -5", srvlog, sizeof(srvlog));
-    ESP_LOGI(TAG, "phone_srv start: processes: %s", srvlog);
-    adb_host_exec_cmd_capture("ls -l /data/local/tmp/adb_srv 2>/dev/null", srvlog, sizeof(srvlog));
-    ESP_LOGI(TAG, "phone_srv start: dir: %s", srvlog);
+    /* 7. 等 8888 端口起来（最多约 5 秒） */
+    for (int i = 0; i < 15 && strlen(ip_out) >= 7; i++) {
+        if (phone_port_open(ip_out, s_phone_port)) { pto = true; break; }
+        vTaskDelay(pdMS_TO_TICKS(300));
+    }
     adb_host_unlock();
-    bool pto = (strlen(ip_out) > 0) && phone_port_open(ip_out, s_phone_port);
-    ESP_LOGI(TAG, "phone_srv start: ip='%s' READY=%d port_open=%d", ip_out, strstr(srv_chk, "SRV_UP") != NULL, (int)pto);
-    if (strlen(ip_out) > 0 && pto) {
+    if (strlen(ip_out) >= 7 && pto) {
         strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);
         s_phone_srv_running = true;
     }
+    ESP_LOGI(TAG, "phone_srv start: ip='%s' port_open=%d", ip_out, (int)pto);
     char resp[192];
     snprintf(resp, sizeof(resp), "{\"ok\":%s,\"phone_ip\":\"%s\",\"port\":%d}",
              s_phone_srv_running ? "true" : "false",
-             s_phone_srv_running ? s_phone_ip : "",
-             s_phone_port);
+             s_phone_srv_running ? s_phone_ip : "", s_phone_port);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, resp);
     return ESP_OK;
 }
 
-/* /api/phone_srv/install?name=xxx.apk: 让手机执行 pm install 然后删除安装包 */
+/* /api/phone_srv/install?name=xxx.apk: 从 App 外部目录或代理目录取包，复制到 /data/local/tmp 后 pm install */
 static esp_err_t api_phone_srv_install_handler(httpd_req_t *req) {
     char query[256] = {0}, name[128] = {0};
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
@@ -656,36 +636,33 @@ static esp_err_t api_phone_srv_install_handler(httpd_req_t *req) {
         httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"missing name\"}");
         return ESP_OK;
     }
-    /* 安全过滤：只允许合法字符 */
     for (int i = 0; name[i]; i++) {
         char c = name[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')) {
-            name[i] = '_';
-        }
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')) name[i] = '_';
     }
-    char cmd[256], out[512] = {0}, tmp[64] = {0};
-    snprintf(cmd, sizeof(cmd), "pm install -r /data/local/tmp/adb_srv/%s", name);
+    char cmd[640], out[512] = {0}, tmp[160] = {0};
+    /* 直传时文件在 helper App 的 Android/data 目录；代理时在 /data/local/tmp。统一复制到 /data/local/tmp 再装 */
+    snprintf(cmd, sizeof(cmd), "mkdir -p /data/local/tmp/adb_srv; if [ -f %s/%s ]; then cp %s/%s /data/local/tmp/adb_srv/%s; fi",
+             PHONE_HELPER_DIR, name, PHONE_HELPER_DIR, name, name);
     adb_host_lock();
+    adb_host_exec_cmd_capture(cmd, tmp, sizeof(tmp));
+    snprintf(cmd, sizeof(cmd), "pm install -r /data/local/tmp/adb_srv/%s", name);
     esp_err_t rc = adb_host_exec_cmd_capture(cmd, out, sizeof(out));
     ESP_LOGI(TAG, "install: name=%s rc=%d out='%s'", name, (int)rc, out);
-    /* 安装完成后删除安装包 */
-    snprintf(cmd, sizeof(cmd), "rm -f /data/local/tmp/adb_srv/%s", name);
+    /* 安装完成后删除两处安装包 */
+    snprintf(cmd, sizeof(cmd), "rm -f /data/local/tmp/adb_srv/%s %s/%s", name, PHONE_HELPER_DIR, name);
     adb_host_exec_cmd_capture(cmd, tmp, sizeof(tmp));
     adb_host_unlock();
-    ESP_LOGI(TAG, "install: cleanup rm rc_out='%s'", tmp);
+    ESP_LOGI(TAG, "install: cleanup out='%s'", tmp);
     bool success = (rc == ESP_OK) && (strstr(out, "Success") != NULL);
-    /* pm install 输出有换行/引号，合并成单行并转义，否则前端 JSON 解析失败 */
     for (int i = 0; out[i]; i++) {
         unsigned char c = (unsigned char)out[i];
         if (c == '"' || c == '\\') out[i] = '\'';
         else if (c == '\n' || c == '\r' || c == '\t' || c < 0x20) out[i] = ' ';
     }
     char resp[640];
-    if (success) {
-        snprintf(resp, sizeof(resp), "{\"ok\":true,\"result\":\"%.500s\"}", out);
-    } else {
-        snprintf(resp, sizeof(resp), "{\"ok\":false,\"msg\":\"install failed: %.420s\"}", out);
-    }
+    if (success) snprintf(resp, sizeof(resp), "{\"ok\":true,\"result\":\"%.500s\"}", out);
+    else snprintf(resp, sizeof(resp), "{\"ok\":false,\"msg\":\"install failed: %.420s\"}", out);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, resp);
     ESP_LOGI(TAG, "install: result success=%d", (int)success);
