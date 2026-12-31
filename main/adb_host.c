@@ -720,7 +720,7 @@ esp_err_t adb_host_sync_open(void) {
         if (!s_sync_rx_buf) return ESP_ERR_NO_MEM;
     }
     s_sync_rx_len = 0;
-    s_sync_local_id++;
+    s_sync_local_id = ++s_local_id; /* 与 shell 流共用全局 ID，避免与残留 shell 流撞号 */
     const char *svc = "sync:";
     esp_err_t err = adb_send_msg(A_OPEN, s_sync_local_id, 0, svc, strlen(svc) + 1);
     if (err != ESP_OK) return err;
@@ -755,17 +755,18 @@ esp_err_t adb_host_sync_write(const uint8_t *data, size_t len) {
            对其他流的WRTE回ACK防adbd卡死——102MB大文件1600次往返里踩中一条杂讯就崩的根因 */
         adb_msg_header_t resp;
         size_t resp_len = 0;
-        int64_t ack_deadline = (int64_t)esp_log_timestamp() + 15000;
+        int64_t ack_deadline = (int64_t)esp_log_timestamp() + 60000;
         bool got_okay = false;
         while (!got_okay) {
             int remain = (int)(ack_deadline - (int64_t)esp_log_timestamp());
-            if (remain <= 0) return ESP_FAIL;
-            if (adb_recv_msg(&resp, NULL, 0, &resp_len, remain) != ESP_OK) return ESP_FAIL;
+            if (remain <= 0) { ESP_LOGW(TAG, "sync write: ACK timeout (lid=%u remain=%u)", (unsigned)s_sync_local_id, (unsigned)(len - offset)); return ESP_FAIL; }
+            if (adb_recv_msg(&resp, NULL, 0, &resp_len, remain) != ESP_OK) { ESP_LOGW(TAG, "sync write: recv failed (lid=%u)", (unsigned)s_sync_local_id); return ESP_FAIL; }
             if (resp.command == A_OKAY && resp.arg1 == s_sync_local_id) {
                 got_okay = true;
             } else if (resp.command == A_WRTE) {
                 adb_send_msg(A_OKAY, resp.arg1, resp.arg0, NULL, 0); /* 别的流的数据，回ACK跳过 */
             } else if (resp.command == A_CLSE && resp.arg1 == s_sync_local_id) {
+                ESP_LOGW(TAG, "sync write: stream closed by device (lid=%u)", (unsigned)s_sync_local_id);
                 return ESP_FAIL;
             }
             /* 其他流的 ACK/CLSE 忽略，继续等本chunk的OKAY */

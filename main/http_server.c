@@ -594,12 +594,16 @@ static esp_err_t api_phone_srv_start_handler(httpd_req_t *req) {
     /* 3. chmod + 后台启动 */
     esp_err_t rcc = adb_host_exec_cmd_capture("chmod 755 /data/local/tmp/adb_srv/server.sh", tmp, sizeof(tmp));
     ESP_LOGI(TAG, "phone_srv start: chmod rc=%d out='%s'", (int)rcc, tmp);
+    char tools[256] = {0};
+    adb_host_exec_cmd_capture("echo -n 'nohup='; command -v nohup; echo -n 'setsid='; command -v setsid; echo -n 'mkfifo='; command -v mkfifo; sh -n /data/local/tmp/adb_srv/server.sh 2>&1; echo SYNRC=$?", tools, sizeof(tools));
+    ESP_LOGI(TAG, "phone_srv start: tools/syntax: %s", tools);
     /* 【保活】先杀旧实例：模式用 [.]/[8] 避免 pkill 匹配到本命令自身；
        杀旧与启动分两条命令，避免 fast 发送遗留的 CLSE 污染下一条命令 */
     esp_err_t rck = adb_host_exec_cmd_capture("pkill -f 'adb_srv/server[.]sh' 2>/dev/null; pkill -f 'toybox nc -l -p 888[8]' 2>/dev/null; true", tmp, sizeof(tmp));
     ESP_LOGI(TAG, "phone_srv start: kill old rc=%d", (int)rck);
     vTaskDelay(pdMS_TO_TICKS(500));
-    esp_err_t rcl = adb_host_exec_cmd_capture("nohup sh /data/local/tmp/adb_srv/server.sh 8888 </dev/null >/data/local/tmp/adb_srv/srv.log 2>&1 &", tmp, sizeof(tmp));
+    /* 用忽略 SIGHUP 的子 shell 启动（不依赖 nohup 是否存在）；否则 adb shell 结束的 SIGHUP 可能杀掉服务 */
+    esp_err_t rcl = adb_host_exec_cmd_capture("( trap '' HUP; exec sh /data/local/tmp/adb_srv/server.sh 8888 ) </dev/null >/data/local/tmp/adb_srv/srv.log 2>&1 &", tmp, sizeof(tmp));
     ESP_LOGI(TAG, "phone_srv start: launch rc=%d", (int)rcl);
     vTaskDelay(pdMS_TO_TICKS(2500));
     /* 4. 获取手机 IP */
@@ -620,6 +624,8 @@ static esp_err_t api_phone_srv_start_handler(httpd_req_t *req) {
     char srvlog[512] = {0};
     adb_host_exec_cmd_capture("cat /data/local/tmp/adb_srv/srv.log 2>/dev/null | tail -c 400", srvlog, sizeof(srvlog));
     ESP_LOGI(TAG, "phone_srv start: srv.log tail: %s", srvlog);
+    adb_host_exec_cmd_capture("ps -A | grep -E 'server[.]sh|toybox nc' | head -5", srvlog, sizeof(srvlog));
+    ESP_LOGI(TAG, "phone_srv start: processes: %s", srvlog);
     adb_host_exec_cmd_capture("ls -l /data/local/tmp/adb_srv 2>/dev/null", srvlog, sizeof(srvlog));
     ESP_LOGI(TAG, "phone_srv start: dir: %s", srvlog);
     adb_host_unlock();
@@ -722,7 +728,9 @@ static esp_err_t api_phone_srv_upload_handler(httpd_req_t *req) {
     }
     char remote[192];
     snprintf(remote, sizeof(remote), "/data/local/tmp/adb_srv/%s", name);
-    uint8_t *rbuf = malloc(4096);
+    const int up_chunk = 32768;
+    uint8_t *rbuf = heap_caps_malloc(up_chunk, MALLOC_CAP_SPIRAM);
+    if (!rbuf) rbuf = malloc(up_chunk);
     if (!rbuf) {
         httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"oom\"}");
         return ESP_OK;
@@ -738,7 +746,7 @@ static esp_err_t api_phone_srv_upload_handler(httpd_req_t *req) {
         int remain = (int)req->content_len;
         int total_sent = 0;
         while (!failed && remain > 0) {
-            int want = remain > 4096 ? 4096 : remain;
+            int want = remain > up_chunk ? up_chunk : remain;
             int r = httpd_req_recv(req, (char *)rbuf, want);
             if (r <= 0) { ESP_LOGW(TAG, "proxy upload: httpd_req_recv failed r=%d remain=%d sent=%d", r, remain, total_sent); failed = true; break; }
             if (adb_sync_push_write(rbuf, (size_t)r) != ESP_OK) { ESP_LOGW(TAG, "proxy upload: sync_push_write failed at sent=%d remain=%d", total_sent, remain); failed = true; break; }

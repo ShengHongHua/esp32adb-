@@ -14,6 +14,9 @@ mkfifo "$FIFO" || { echo "PHONE_SRV_ERR mkfifo"; exit 1; }
 reply_json() {
   printf 'HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n%s' "$1" "${#2}" "$2"
 }
+reply_html() {
+  printf 'HTTP/1.1 %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n%s' "$1" "${#2}" "$2"
+}
 reply_file() {
   if [ -f "$1" ]; then
     SZ=$(wc -c < "$1" | tr -d ' ')
@@ -49,6 +52,17 @@ handle() {
       ;;
     GET)
       case "$PATH_REQ" in
+        ''|/)
+          LIST=""
+          for f in "$DIR"/*; do
+            [ -f "$f" ] || continue
+            B=$(basename "$f")
+            case "$B" in .*) continue;; esac
+            LIST="$LIST<li><a href=\"/file/$B\">$B</a></li>"
+          done
+          BODY="<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Phone Files</title></head><body><h2>手机文件</h2><ul>$LIST</ul><h3>上传文件</h3><input type='file' id='up'><button onclick=\"var f=document.getElementById('up').files[0];if(!f)return;fetch('/upload?name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':'text/plain'},body:f}).then(function(r){return r.text();}).then(function(t){alert(t);location.reload();});\">上传</button></body></html>"
+          reply_html "200 OK" "$BODY"
+          ;;
         /ip*)
           IP=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i=="src")print $(i+1)}'|head -1)
           [ -z "$IP" ] && IP=$(ifconfig wlan0 2>/dev/null|grep 'inet '|awk '{print $2}'|head -1)
