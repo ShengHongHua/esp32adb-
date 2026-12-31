@@ -41,7 +41,11 @@ static size_t rle_decode(const uint8_t *src, size_t src_len, uint8_t *dst, size_
     return di;
 }
 
-bool badapple_play(void) {
+/* 通用播放器：
+   loop=false 单次播放；loop=true 循环播放直到 *stop 为真或播放出错。
+   use_btn=true 时检测长按跳过（单次播放模式用）；双核模式由主任务处理按键。
+   show_arrow 为真时在每帧右下角叠加返回箭头。 */
+static bool badapple_run(bool loop, volatile bool *stop, volatile bool *show_arrow, bool use_btn) {
     const esp_partition_t *part = esp_partition_find_first(
         ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "media");
     if (!part) return false;
@@ -66,47 +70,66 @@ bool badapple_play(void) {
         return false;
     }
 
-    bool skipped = false;
+    bool stopped = false;
     if (esp_partition_read(part, BA_HDR_SIZE, index, frames * 4) != ESP_OK) goto out;
 
-    memset(fb, 0, BA_FRAME_BYTES);
     ssd1306_clear();
     ssd1306_update();
 
     uint32_t frame_ms = 1000 / fps;
-    for (uint32_t i = 0; i < frames; i++) {
-        /* 长按 = 跳过播放，立即返回让上层继续走重置密钥流程 */
-        if (btn_get_event() == BTN_EVT_LONG) { skipped = true; break; }
+    do {
+        memset(fb, 0, BA_FRAME_BYTES); /* 新一轮从头播放时清空参考帧 */
+        for (uint32_t i = 0; i < frames; i++) {
+            /* 单次播放：长按 = 跳过播放，立即返回让上层继续走重置密钥流程 */
+            if (use_btn && btn_get_event() == BTN_EVT_LONG) { stopped = true; goto out; }
+            if (stop && *stop) { stopped = true; goto out; }
 
-        int64_t t0 = esp_timer_get_time();
+            int64_t t0 = esp_timer_get_time();
 
-        uint32_t fpos = data_off + index[i];
-        /* 帧数据长度 = 下一帧索引 - 当前索引；最后一帧用读缓冲上限兜底 */
-        uint32_t flen = (i + 1 < frames) ? (index[i + 1] - index[i]) : BA_READ_BUF;
-        if (flen == 0 || flen > BA_READ_BUF) flen = BA_READ_BUF;
-        if (esp_partition_read(part, fpos, rbuf, flen) != ESP_OK) break;
+            uint32_t fpos = data_off + index[i];
+            /* 帧数据长度 = 下一帧索引 - 当前索引；最后一帧用读缓冲上限兜底 */
+            uint32_t flen = (i + 1 < frames) ? (index[i + 1] - index[i]) : BA_READ_BUF;
+            if (flen == 0 || flen > BA_READ_BUF) flen = BA_READ_BUF;
+            if (esp_partition_read(part, fpos, rbuf, flen) != ESP_OK) goto out;
 
-        bool iframe = (rbuf[0] == 0xFF);
-        if (rle_decode(rbuf + 1, flen - 1, tmp, BA_FRAME_BYTES) != BA_FRAME_BYTES) break;
+            bool iframe = (rbuf[0] == 0xFF);
+            if (rle_decode(rbuf + 1, flen - 1, tmp, BA_FRAME_BYTES) != BA_FRAME_BYTES) goto out;
 
-        if (iframe) {
-            memcpy(fb, tmp, BA_FRAME_BYTES);
-        } else {
-            for (int j = 0; j < BA_FRAME_BYTES; j++) fb[j] ^= tmp[j];
+            if (iframe) {
+                memcpy(fb, tmp, BA_FRAME_BYTES);
+            } else {
+                for (int j = 0; j < BA_FRAME_BYTES; j++) fb[j] ^= tmp[j];
+            }
+            ssd1306_write_raw(fb, BA_FRAME_BYTES);
+            /* 【双核彩蛋】密钥已算完时，在右下角叠加与返回键相同的小箭头 */
+            if (show_arrow && *show_arrow) ssd1306_draw_back_arrow(0);
+            ssd1306_update();
+
+            /* 帧率控制：扣除解码+刷屏耗时后补齐延时；分小段以便 stop 能及时响应 */
+            int64_t elapsed_ms = (esp_timer_get_time() - t0) / 1000;
+            int64_t remain = (int64_t)frame_ms - elapsed_ms;
+            while (remain > 0) {
+                if (stop && *stop) { stopped = true; goto out; }
+                if (use_btn && btn_get_event() == BTN_EVT_LONG) { stopped = true; goto out; }
+                int chunk = remain > 20 ? 20 : (int)remain;
+                vTaskDelay(pdMS_TO_TICKS(chunk));
+                remain -= chunk;
+            }
         }
-        ssd1306_write_raw(fb, BA_FRAME_BYTES);
-        ssd1306_update();
-
-        /* 帧率控制：扣除解码+刷屏的实际耗时后再补齐延时 */
-        int64_t elapsed_ms = (esp_timer_get_time() - t0) / 1000;
-        if ((int64_t)frame_ms > elapsed_ms) {
-            vTaskDelay(pdMS_TO_TICKS(frame_ms - elapsed_ms));
-        }
-    }
+        if (!loop) break;
+    } while (!(stop && *stop));
 
 out:
     free(index); free(rbuf); free(fb); free(tmp);
     ssd1306_clear();
     ssd1306_update();
-    return skipped;
+    return stopped;
+}
+
+bool badapple_play(void) {
+    return badapple_run(false, NULL, NULL, true);
+}
+
+bool badapple_play_loop(volatile bool *stop, volatile bool *show_arrow) {
+    return badapple_run(true, stop, show_arrow, false);
 }

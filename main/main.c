@@ -402,6 +402,27 @@ static void handle_wlan_scan(void) {
     }
 }
 
+/* 【双核彩蛋】core0 渲染 Bad Apple 动画，core1 并行计算新的 RSA 密钥 */
+static volatile bool s_egg_stop = false;
+static volatile bool s_egg_anim_done = false;
+static volatile bool s_egg_key_done = false;
+static volatile bool s_egg_key_ok = false;
+static volatile bool s_egg_show_arrow = false;
+
+static void reset_egg_anim_task(void *arg) {
+    (void)arg;
+    badapple_play_loop(&s_egg_stop, &s_egg_show_arrow);
+    s_egg_anim_done = true;
+    vTaskDelete(NULL);
+}
+
+static void reset_egg_key_task(void *arg) {
+    (void)arg;
+    s_egg_key_ok = (adb_crypto_regenerate() == ESP_OK);
+    s_egg_key_done = true;
+    vTaskDelete(NULL);
+}
+
 static void handle_reset_menu(void) {
     btn_event_t ev = btn_get_event();
     if (ev == BTN_EVT_SHORT) {
@@ -410,18 +431,59 @@ static void handle_reset_menu(void) {
     } else if (ev == BTN_EVT_LONG) {
         if (s_reset_sel == 2) { s_state = STATE_MENU; s_menu_sel = 2; s_dirty = true; return; }
         ESP_LOGW(TAG, "Executing Reset: %d", s_reset_sel);
-        nvs_handle_t nvs;
-        
+
         if (s_reset_sel == 0) {
-            /* 【Bad Apple 彩蛋】进重置密钥前先播放完整视频；长按可随时跳过直接重置 */
-            badapple_play();
-            if (nvs_open("adb_key", NVS_READWRITE, &nvs) == ESP_OK) { nvs_erase_all(nvs); nvs_commit(nvs); nvs_close(nvs); }
+            /* 【彩蛋】进入后即双核并行：动画与密钥计算同时开始 */
+            s_egg_stop = false; s_egg_anim_done = false;
+            s_egg_key_done = false; s_egg_key_ok = false; s_egg_show_arrow = false;
             ssd1306_clear();
-            ssd1306_draw_cn(0, 0, 0x751F); ssd1306_draw_cn(16, 0, 0x6210); ssd1306_draw_cn(32, 0, 0x5BC6); ssd1306_draw_cn(48, 0, 0x94A5); ssd1306_draw_cn(64, 0, 0x4E2D);
-            ssd1306_draw_cn(0, 24, 0x8BF7); ssd1306_draw_cn(16, 24, 0x7A0D); ssd1306_draw_cn(32, 24, 0x5019); ssd1306_draw_str(48, 24, "...");
+            ssd1306_draw_str(0, 0, "Generating key...");
             ssd1306_update();
-            adb_crypto_init();
+            xTaskCreatePinnedToCore(reset_egg_anim_task, "egg_anim", 8192, NULL, 3, NULL, 0);
+            xTaskCreatePinnedToCore(reset_egg_key_task, "egg_key", 8192, NULL, 4, NULL, 1);
+
+            bool fallback_drawn = false;
+            while (1) {
+                if (s_egg_key_done) {
+                    if (!s_egg_key_ok) { s_egg_stop = true; break; }
+                    s_egg_show_arrow = true; /* 动画任务每帧右下角叠加箭头 */
+                }
+                if (s_egg_anim_done && !s_egg_key_done) {
+                    /* 动画异常提前结束但密钥仍在计算：显示等待提示 */
+                    static int tick = 0;
+                    if ((tick++ % 6) == 0) {
+                        ssd1306_clear();
+                        ssd1306_draw_str(0, 0, "Generating key...");
+                        ssd1306_update();
+                    }
+                }
+                if (s_egg_anim_done && s_egg_key_done && s_egg_key_ok && !fallback_drawn) {
+                    /* 动画异常结束但密钥成功：静态显示成功+箭头，等待长按 */
+                    fallback_drawn = true;
+                    ssd1306_clear();
+                    ssd1306_draw_cn(0, 16, 0x6210); ssd1306_draw_cn(16, 16, 0x529F);
+                    ssd1306_draw_back_arrow(0);
+                    ssd1306_update();
+                }
+                if (btn_get_event() == BTN_EVT_LONG && s_egg_key_done) {
+                    s_egg_stop = true;
+                    break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(50));
+            }
+            /* 等动画任务退出（它退出时会清屏），再统一显示结果 */
+            s_egg_stop = true;
+            for (int i = 0; i < 500 && !s_egg_anim_done; i++) vTaskDelay(pdMS_TO_TICKS(20));
+            if (!s_egg_key_ok) {
+                ssd1306_clear();
+                ssd1306_draw_str(0, 0, "KEY GEN FAILED");
+                ssd1306_update();
+                vTaskDelay(pdMS_TO_TICKS(1500));
+                esp_restart();
+                return;
+            }
         } else {
+            nvs_handle_t nvs;
             if (nvs_open("wifi_cfg", NVS_READWRITE, &nvs) == ESP_OK) { nvs_erase_all(nvs); nvs_commit(nvs); nvs_close(nvs); }
             ssd1306_clear();
             ssd1306_draw_cn(0, 16, 0x8BF7); ssd1306_draw_cn(16, 16, 0x7A0D); ssd1306_draw_cn(32, 16, 0x5019); ssd1306_draw_str(48, 16, "...");
@@ -429,6 +491,7 @@ static void handle_reset_menu(void) {
             vTaskDelay(pdMS_TO_TICKS(800));
         }
 
+        /* 成功提示（wifi 重置与密钥重置共用）：长按确认后显示“成功”并重启退出 */
         ssd1306_clear(); ssd1306_draw_cn(0, 16, 0x6210); ssd1306_draw_cn(16, 16, 0x529F); ssd1306_update();
         vTaskDelay(pdMS_TO_TICKS(1500));
         esp_restart();

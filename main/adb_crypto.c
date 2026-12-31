@@ -150,8 +150,62 @@ esp_err_t adb_crypto_init(void)
     return ESP_OK;
 }
 
+/* 【彩蛋】生成全新的 RSA 密钥并写入 NVS。
+   使用独立的临时 PSA key id，不碰运行期 s_key_id，避免和正在进行的 ADB 签名冲突；
+   新密钥在重启后由 adb_crypto_init() 从 NVS 加载生效。 */
+esp_err_t adb_crypto_regenerate(void)
+{
+    psa_status_t st = psa_crypto_init();
+    if (st != PSA_SUCCESS) { ESP_LOGE(TAG, "psa_crypto_init: %d", (int)st); return ESP_FAIL; }
+
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    fill_key_attrs(&attr, true);
+    mbedtls_svc_key_id_t new_id = MBEDTLS_SVC_KEY_ID_INIT;
+    st = psa_generate_key(&attr, &new_id);
+    if (st != PSA_SUCCESS) { ESP_LOGE(TAG, "regen: psa_generate_key failed: %d", (int)st); return ESP_FAIL; }
+
+    size_t cap = PSA_EXPORT_KEY_OUTPUT_SIZE(PSA_KEY_TYPE_RSA_KEY_PAIR, ADB_KEY_BITS);
+    uint8_t *exp = malloc(cap);
+    if (!exp) { psa_destroy_key(new_id); return ESP_ERR_NO_MEM; }
+    size_t exp_len = 0;
+    st = psa_export_key(new_id, exp, cap, &exp_len);
+    if (st != PSA_SUCCESS) { free(exp); psa_destroy_key(new_id); return ESP_FAIL; }
+
+    esp_err_t ret = ESP_FAIL;
+    nvs_handle_t nvs;
+    if (nvs_open("adb_key", NVS_READWRITE, &nvs) == ESP_OK) {
+        nvs_erase_all(nvs);
+        if (nvs_set_blob(nvs, "rsa_key", exp, exp_len) == ESP_OK && nvs_commit(nvs) == ESP_OK) {
+            ret = ESP_OK;
+        }
+        nvs_close(nvs);
+    }
+    free(exp);
+    psa_destroy_key(new_id);
+    if (ret == ESP_OK) ESP_LOGI(TAG, "new RSA key generated and saved (%u B)", (unsigned)exp_len);
+    return ret;
+}
+
 esp_err_t adb_crypto_sign_token(const uint8_t *token, size_t token_len,
                                 uint8_t *signature, size_t *sig_len)
+{
+    if (!s_key_ready) return ESP_ERR_INVALID_STATE;
+    /* 【官方语义】AOSP client/auth.cpp 用 RSA_sign(NID_sha1, token, 20)：
+       20 字节 token 本身被当作 SHA-1 摘要，不再哈希。
+       psa_sign_hash(PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_SHA_1)) 同样接收预计算摘要
+       （ESP-IDF 内部 mbedtls_rsa_pkcs1_sign 只做 DigestInfo 包装，不再哈希），
+       因此这里直接把 token 作为 20 字节摘要传入。 */
+    if (token_len != 20) return ESP_ERR_INVALID_ARG;
+    size_t out_len = 0;
+    psa_status_t st = psa_sign_hash(s_key_id, ADB_SIG_ALG, token, token_len, signature, ADB_N_BYTES, &out_len);
+    if (st != PSA_SUCCESS) return ESP_FAIL;
+    *sig_len = out_len;
+    return ESP_OK;
+}
+
+/* 旧写法（先 SHA-1(token) 再签摘要）。仅作为部分设备的兼容重试。 */
+esp_err_t adb_crypto_sign_token_legacy(const uint8_t *token, size_t token_len,
+                                       uint8_t *signature, size_t *sig_len)
 {
     if (!s_key_ready) return ESP_ERR_INVALID_STATE;
     uint8_t hash[20]; size_t hash_len = 0;

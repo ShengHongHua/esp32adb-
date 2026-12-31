@@ -223,23 +223,47 @@ static esp_err_t adb_recv_msg(adb_msg_header_t *hdr, uint8_t *data, size_t data_
 
 static esp_err_t adb_do_auth(const uint8_t *token, size_t token_len) {
     uint8_t signature[256]; size_t sig_len = 0;
-    if (adb_crypto_sign_token(token, token_len, signature, &sig_len) != ESP_OK) return ESP_FAIL;
-    if (adb_send_msg(A_AUTH, ADB_AUTH_SIGNATURE, 0, signature, sig_len) != ESP_OK) return ESP_FAIL;
+    adb_msg_header_t resp; size_t resp_len = 0;
+    uint8_t *resp_data = heap_caps_malloc(ADB_MAXDATA, MALLOC_CAP_SPIRAM);
+    if (!resp_data) resp_data = malloc(ADB_MAXDATA);
+    if (!resp_data) return ESP_ERR_NO_MEM;
 
-    adb_msg_header_t resp; uint8_t *resp_data = heap_caps_malloc(ADB_MAXDATA, MALLOC_CAP_SPIRAM); if (!resp_data) resp_data = malloc(ADB_MAXDATA); size_t resp_len = 0;
-    if (adb_recv_msg(&resp, resp_data, 4096, &resp_len, 15000) != ESP_OK) { free(resp_data); return ESP_FAIL; }
-    if (resp.command == A_CNXN) { s_authed = true; free(resp_data); return ESP_OK; }
+    const uint8_t *cur_token = token;
+    size_t cur_len = token_len;
+    /* 【签名兼容】AOSP 客户端用 RSA_sign(NID_sha1, token, 20)，设备用
+       RSA_verify(NID_sha1, token, 20)：token 本身是摘要，先按官方语义直签。
+       若设备仍回新的 AUTH TOKEN（说明它期待旧的双重哈希兼容写法），再重试一次；
+       两次都被拒才发公钥弹授权窗，避免个别设备直接连不上。 */
+    for (int attempt = 0; attempt < 2; attempt++) {
+        esp_err_t serr;
+        if (attempt == 0) serr = adb_crypto_sign_token(cur_token, cur_len, signature, &sig_len);
+        else serr = adb_crypto_sign_token_legacy(cur_token, cur_len, signature, &sig_len);
+        if (serr != ESP_OK) { free(resp_data); return ESP_FAIL; }
+        if (adb_send_msg(A_AUTH, ADB_AUTH_SIGNATURE, 0, signature, sig_len) != ESP_OK) {
+            free(resp_data); return ESP_FAIL;
+        }
+        resp_len = 0;
+        if (adb_recv_msg(&resp, resp_data, 4096, &resp_len, 15000) != ESP_OK) {
+            free(resp_data); return ESP_FAIL;
+        }
+        if (resp.command == A_CNXN) { s_authed = true; free(resp_data); return ESP_OK; }
+        if (resp.command == A_AUTH && resp.arg0 == ADB_AUTH_TOKEN) {
+            cur_token = resp_data; cur_len = resp_len; /* 新 token 握在手里，下一轮签它 */
+            continue;
+        }
+        free(resp_data); return ESP_FAIL;
+    }
 
-    if (resp.command == A_AUTH && resp.arg0 == ADB_AUTH_TOKEN) {
-        uint8_t *pubkey = malloc(1400); size_t pubkey_len = 0;
-        adb_crypto_get_public_key_payload(pubkey, &pubkey_len);
-        adb_send_msg(A_AUTH, ADB_AUTH_RSAPUBLICKEY, 0, pubkey, pubkey_len); free(pubkey);
-        /* 【弹窗修复】按官方协议，手机收到 RSAPUBLICKEY 后弹授权窗等用户手动确认才回 A_CNXN，
-           30秒可能不够，拉到60秒 */
-        if (adb_recv_msg(&resp, resp_data, 4096, &resp_len, 60000) != ESP_OK) { free(resp_data); return ESP_FAIL; }
-        free(resp_data);
-        if (resp.command == A_CNXN) { s_authed = true; return ESP_OK; }
-    } else { free(resp_data); }
+    /* 两种签名都被拒：发送公钥，手机弹授权窗等用户确认 */
+    uint8_t *pubkey = malloc(1400); size_t pubkey_len = 0;
+    adb_crypto_get_public_key_payload(pubkey, &pubkey_len);
+    adb_send_msg(A_AUTH, ADB_AUTH_RSAPUBLICKEY, 0, pubkey, pubkey_len); free(pubkey);
+    /* 【弹窗修复】按官方协议，手机收到 RSAPUBLICKEY 后弹授权窗等用户手动确认才回 A_CNXN，
+       30秒可能不够，拉到60秒 */
+    resp_len = 0;
+    if (adb_recv_msg(&resp, resp_data, 4096, &resp_len, 60000) != ESP_OK) { free(resp_data); return ESP_FAIL; }
+    free(resp_data);
+    if (resp.command == A_CNXN) { s_authed = true; return ESP_OK; }
     return ESP_FAIL;
 }
 
