@@ -1,4 +1,6 @@
 /* 【v66】ESP32 本地文件中转服务器 + 密钥门控
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
  * 浏览器 POST /upload?name=xxx.apk&key=xxx → 存 PSRAM
  * 手机 GET http://<ESP32_IP>:8081/file/xxx.apk?key=xxx → 拉取安装
  * GET /api/fskey → 领取当前密钥（刷新超时计时）
@@ -181,8 +183,16 @@ esp_err_t file_server_start(void) {
     config.max_uri_handlers = 6;
     config.lru_purge_enable = true;
 
-    if (httpd_start(&server, &config) != ESP_OK) {
-        ESP_LOGE(TAG, "failed to start file server on port %d", FILE_SRV_PORT);
+    /* 【8081修复】WiFi/lwIP 栈未就绪时建 ctrl socket 报 112 (EHOSTDOWN)，
+       带重试覆盖启动早期窗口，避免文件服务器永远起不来。 */
+    esp_err_t fs_err = httpd_start(&server, &config);
+    for (int retry = 0; retry < 3 && fs_err != ESP_OK; retry++) {
+        ESP_LOGW(TAG, "httpd_start failed (%s), retry %d/3...", esp_err_to_name(fs_err), retry + 1);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        fs_err = httpd_start(&server, &config);
+    }
+    if (fs_err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to start file server on port %d after retries", FILE_SRV_PORT);
         return ESP_FAIL;
     }
 

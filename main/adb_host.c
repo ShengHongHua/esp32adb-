@@ -561,7 +561,13 @@ void adb_host_reset_session(void) {
     s_local_id = 0; s_remote_id = 0; s_rx_stash_len = 0; s_authed = false;
     s_suppress_reconnect = true;
     if (s_events) xEventGroupClearBits(s_events, ADB_DEV_CONNECTED | ADB_SESSION_READY);
-    ESP_LOGI(TAG, "ADB session state forcefully reset (reconnect suppressed).");
+    /* 【弹窗修复】reset 后必须重新置位 DEV_CONNECTED 唤醒 session task 做下一轮 CNXN/AUTH 握手。
+       否则 suppress=true 期间 session task 在 else 分支跳过重设、永久挂起，手机等不到新握手不弹窗。
+       suppress 仍为 true 所以 NEW_DEV 回调不会重复触发，只靠这里单次唤醒即可。 */
+    if (s_events && s_usb_dev_present) {
+        xEventGroupSetBits(s_events, ADB_DEV_CONNECTED);
+    }
+    ESP_LOGI(TAG, "ADB session state reset, reconnect queued.");
 }
 
 bool adb_host_is_usb_plugged(void) { return s_usb_dev_present; }

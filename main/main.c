@@ -462,9 +462,12 @@ static bool s_running_drawn = false;
 static void cmd_exec_task(void *arg) {
     /* 【行为修正】用 fast 版发送：命令送达手机端（收到 A_OKAY）即算成功，
        不等手机回输出/关闭流——有些命令本身不回任何信息。 */
-    adb_host_send_command_fast(s_cmd_buf);
+    esp_err_t rc = adb_host_send_command_fast(s_cmd_buf);
     s_cmd_running = false;
-    s_cmd_ok_pending = true; /* 命令确认送达后才允许显示 OK */
+    /* 【OK修复】只有命令真正送达才显示 OK；会话未就绪或发送失败时不误导用户 */
+    if (rc == ESP_OK) {
+        s_cmd_ok_pending = true;
+    }
     vTaskDelete(NULL);
 }
 
