@@ -38,7 +38,7 @@ import java.util.Locale;
 public class FileSrvService extends Service {
     private static final String TAG = "esp32adbfs";
     private static final int PORT = 8888;
-    private static final long HEARTBEAT_TIMEOUT_MS = 30000L;
+    private static final long HEARTBEAT_TIMEOUT_MS = 60000L;
     private static final long PREV_KEY_GRACE_MS = 60000L;
     private static final String CHANNEL_ID = "adb_files";
     private static final String KEY_FILE = "board_adb.key";
@@ -194,6 +194,10 @@ public class FileSrvService extends Service {
 
     private String sh(String script) throws Exception {
         return daemonExec(script, 20000);
+    }
+
+    private String sh(String script, long timeoutMs) throws Exception {
+        return daemonExec(script, timeoutMs);
     }
 
     private void watchdogLoop() {
@@ -451,7 +455,7 @@ public class FileSrvService extends Service {
                 File tmp = new File(dir, ".dl.tmp");
                 try {
                     tmp.delete();
-                    String o = sh("cp " + AdbLocal.quote(p) + " " + AdbLocal.quote(tmp.getAbsolutePath()) + " 2>&1; chmod 644 " + AdbLocal.quote(tmp.getAbsolutePath()) + " 2>/dev/null");
+                    String o = sh("cp " + AdbLocal.quote(p) + " " + AdbLocal.quote(tmp.getAbsolutePath()) + " 2>&1; chmod 644 " + AdbLocal.quote(tmp.getAbsolutePath()) + " 2>/dev/null", 120000);
                     if (!o.contains("RC=0") || !tmp.isFile()) { respondJson(out, "404 Not Found", "{\"ok\":false,\"msg\":\"file not found or copy failed\"}"); return; }
                     long n = tmp.length();
                     String fn = p.substring(p.lastIndexOf('/') + 1);
@@ -483,7 +487,7 @@ public class FileSrvService extends Service {
                     }
                     fos.close();
                     tmp.setReadable(true, false);
-                    String o = sh("cp " + AdbLocal.quote(tmp.getAbsolutePath()) + " " + AdbLocal.quote(p) + " 2>&1");
+                    String o = sh("cp " + AdbLocal.quote(tmp.getAbsolutePath()) + " " + AdbLocal.quote(p) + " 2>&1", 120000);
                     boolean ok = (got == clen) && o.contains("RC=0");
                     respondJson(out, ok ? "200 OK" : "500 Internal Server Error", "{\"ok\":" + ok + ",\"size\":" + got + ",\"msg\":\"" + esc(o.trim()) + "\"}");
                 } catch (Throwable t) { respondJson(out, "500 Internal Server Error", "{\"ok\":false,\"msg\":\"" + esc(String.valueOf(t.getMessage())) + "\"}"); }
@@ -526,7 +530,7 @@ public class FileSrvService extends Service {
                 String script = "mkdir -p /data/local/tmp/adb_srv; cp " + AdbLocal.quote(appPath) + " /data/local/tmp/adb_srv/" + AdbLocal.quote(name) +
                         "; pm install -r /data/local/tmp/adb_srv/" + AdbLocal.quote(name) + " 2>&1; rc=$?; rm -f /data/local/tmp/adb_srv/" + AdbLocal.quote(name) + "; echo INSTALL_RC=$rc";
                 try {
-                    String o = sh(script);
+                    String o = sh(script, 240000);
                     boolean ok = o.contains("INSTALL_RC=0") && o.contains("Success");
                     respondJson(out, ok ? "200 OK" : "500 Internal Server Error", "{\"ok\":" + ok + ",\"result\":\"" + esc(o.trim()) + "\",\"msg\":\"" + esc(o.trim()) + "\"}");
                 } catch (Throwable t) { respondJson(out, "500 Internal Server Error", "{\"ok\":false,\"msg\":\"" + esc(String.valueOf(t.getMessage())) + "\"}"); }

@@ -592,7 +592,9 @@ static void push_helper_secrets(void) {
 static void start_shell_daemon(void) {
     size_t n = (size_t)(phone_shell_daemon_sh_end - phone_shell_daemon_sh_start);
     while (n > 0 && phone_shell_daemon_sh_start[n - 1] == '\0') n--;
-    char tmp[128] = {0};
+    char tmp[256] = {0};
+    adb_host_exec_cmd_capture("ps -ef 2>/dev/null | grep 'adb_srv/shell_daemon[.]sh' | grep -v grep", tmp, sizeof(tmp));
+    if (strstr(tmp, "shell_daemon.sh")) { ESP_LOGI(TAG, "shell daemon: already running"); return; }
     adb_host_exec_cmd_capture("mkdir -p /data/local/tmp/adb_srv", tmp, sizeof(tmp));
     esp_err_t e = push_file_sync("/data/local/tmp/adb_srv/shell_daemon.sh", (const uint8_t *)phone_shell_daemon_sh_start, n);
     ESP_LOGI(TAG, "shell daemon: push script len=%u rc=%d", (unsigned)n, (int)e);

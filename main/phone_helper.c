@@ -35,37 +35,28 @@ const char *phone_helper_current_key(void) { return s_key; }
 
 static bool ping_phone(const char *ip, int port, const char *key) {
     int s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s < 0) return false;
-    int flags = fcntl(s, F_GETFL, 0);
-    fcntl(s, F_SETFL, flags | O_NONBLOCK);
+    if (s < 0) { ESP_LOGW(TAG, "ping socket fail"); return false; }
+    struct timeval tv = { .tv_sec = 3, .tv_usec = 0 };
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     struct sockaddr_in d = {0};
     d.sin_family = AF_INET;
     d.sin_port = htons(port);
-    if (inet_pton(AF_INET, ip, &d.sin_addr) != 1) { close(s); return false; }
-    int r = connect(s, (struct sockaddr *)&d, sizeof(d));
-    if (r < 0 && errno != EINPROGRESS) { close(s); return false; }
-    if (r < 0) {
-        fd_set wf; FD_ZERO(&wf); FD_SET(s, &wf);
-        struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };
-        r = select(s + 1, NULL, &wf, NULL, &tv);
-        if (r <= 0) { close(s); return false; }
-        int soerr = 0; socklen_t sl = sizeof(soerr);
-        getsockopt(s, SOL_SOCKET, SO_ERROR, &soerr, &sl);
-        if (soerr != 0) { close(s); return false; }
+    inet_pton(AF_INET, ip, &d.sin_addr);
+    if (connect(s, (struct sockaddr *)&d, sizeof(d)) != 0) {
+        ESP_LOGW(TAG, "ping connect %s:%d fail errno=%d", ip, port, errno);
+        close(s); return false;
     }
     char req[160];
-    snprintf(req, sizeof(req), "GET /ping?key=%s HTTP/1.0\r\nHost: phone\r\nConnection: close\r\n\r\n", key ? key : "");
-    send(s, req, strlen(req), 0);
-    fd_set rf; FD_ZERO(&rf); FD_SET(s, &rf);
-    struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };
-    bool ok = false;
-    if (select(s + 1, &rf, NULL, NULL, &tv) > 0) {
-        char buf[64];
-        ok = recv(s, buf, sizeof(buf), 0) > 0;
-    }
+    int rl = snprintf(req, sizeof(req), "GET /ping?key=%s HTTP/1.0\r\nHost: phone\r\nConnection: close\r\n\r\n", key ? key : "");
+    send(s, req, rl, 0);
+    char buf[96];
+    int r = recv(s, buf, sizeof(buf), 0);
     close(s);
-    return ok;
+    ESP_LOGI(TAG, "ping %s -> %d", ip, (int)(r > 0));
+    return r > 0;
 }
+
 
 bool phone_helper_uninstall(void) {
     if (!adb_host_is_usb_plugged() && !adb_tcp_is_ready()) return false;
@@ -115,5 +106,5 @@ static void helper_task(void *arg) {
 
 void phone_helper_start(void) {
     new_key();
-    xTaskCreatePinnedToCore(helper_task, "phone_helper", 4096, NULL, 3, NULL, 0);
+    xTaskCreatePinnedToCore(helper_task, "phone_helper", 4096, NULL, 6, NULL, 0);
 }
