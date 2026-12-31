@@ -25,6 +25,9 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
+extern const char web_terminal_html_start[] asm("_binary_web_terminal_html_start");
+extern const char web_terminal_html_end[]   asm("_binary_web_terminal_html_end");
+
 static const char *TAG __attribute__((unused)) = "http";
 extern int g_app_state;
 
@@ -43,7 +46,12 @@ static esp_err_t root_get_handler(httpd_req_t *req) {
         }
         snprintf(page, sizeof(page), PAGE_WIFI, CSS, ssid);
     } else if (g_app_state == APP_STATE_WLAN_CONNECTED) {
-        snprintf(page, sizeof(page), PAGE_SHELL, CSS);
+        size_t len = (size_t)(web_terminal_html_end - web_terminal_html_start);
+        while (len > 0 && web_terminal_html_start[len - 1] == '\0') len--;
+        httpd_resp_set_type(req, "text/html; charset=utf-8");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        httpd_resp_send(req, web_terminal_html_start, len);
+        return ESP_OK;
     } else {
         snprintf(page, sizeof(page), PAGE_FALLBACK, CSS);
     }
