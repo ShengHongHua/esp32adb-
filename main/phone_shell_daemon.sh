@@ -13,8 +13,18 @@ while [ -d "$D" ]; do
     CMD=$(cat "$D/.req" 2>/dev/null)
     rm -f "$D/.req"
     if [ -n "$CMD" ]; then
-      sh -c "$CMD" > "$D/.res.tmp" 2>&1
-      echo "RC=$?" >> "$D/.res.tmp"
+      case "$CMD" in
+        BG\ *)
+          BGCMD=${CMD#BG }
+          rm -f "$D/.bg_res"
+          ( sh -c "$BGCMD" > "$D/.bg_res.tmp" 2>&1; echo "RC=$?" >> "$D/.bg_res.tmp"; chmod 644 "$D/.bg_res.tmp" 2>/dev/null; mv "$D/.bg_res.tmp" "$D/.bg_res"; chmod 644 "$D/.bg_res" 2>/dev/null ) &
+          echo "BG_STARTED" > "$D/.res.tmp"
+          ;;
+        *)
+          sh -c "$CMD" > "$D/.res.tmp" 2>&1
+          echo "RC=$?" >> "$D/.res.tmp"
+          ;;
+      esac
       chmod 644 "$D/.res.tmp" 2>/dev/null
       mv "$D/.res.tmp" "$D/.res"
       chmod 644 "$D/.res" 2>/dev/null

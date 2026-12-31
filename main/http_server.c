@@ -539,6 +539,47 @@ static bool s_phone_srv_running = false;
 static char s_phone_ip[64] = {0};
 static int  s_phone_port = 8888;
 
+/* 手机 helper 上报的安装进度（网页端轮询） */
+static struct {
+    char stage[16];
+    int percent;
+    long long done, total;
+    int elapsed;
+    bool ok;
+    uint32_t age_ms;
+} s_phone_prog = { .stage = "idle" };
+
+static void prog_store(httpd_req_t *req) {
+    char q[384] = {0}, v[64] = {0};
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK) return;
+    if (httpd_query_key_value(q, "stage", v, sizeof(v)) == ESP_OK && v[0]) { strncpy(s_phone_prog.stage, v, sizeof(s_phone_prog.stage)-1); s_phone_prog.stage[sizeof(s_phone_prog.stage)-1] = 0; }
+    v[0] = 0; if (httpd_query_key_value(q, "percent", v, sizeof(v)) == ESP_OK) s_phone_prog.percent = atoi(v);
+    v[0] = 0; if (httpd_query_key_value(q, "done", v, sizeof(v)) == ESP_OK) s_phone_prog.done = atoll(v);
+    v[0] = 0; if (httpd_query_key_value(q, "total", v, sizeof(v)) == ESP_OK) s_phone_prog.total = atoll(v);
+    v[0] = 0; if (httpd_query_key_value(q, "elapsed", v, sizeof(v)) == ESP_OK) s_phone_prog.elapsed = atoi(v);
+    v[0] = 0; if (httpd_query_key_value(q, "ok", v, sizeof(v)) == ESP_OK) s_phone_prog.ok = atoi(v) != 0;
+    s_phone_prog.age_ms = (uint32_t)esp_log_timestamp();
+    if (strcmp(s_phone_prog.stage, "idle") == 0) { s_phone_prog.percent = 0; s_phone_prog.done = 0; s_phone_prog.total = 0; s_phone_prog.elapsed = 0; s_phone_prog.ok = false; }
+}
+
+static esp_err_t api_phone_prog_post_handler(httpd_req_t *req) {
+    prog_store(req);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, "{\"ok\":true}");
+    return ESP_OK;
+}
+
+static esp_err_t api_phone_prog_get_handler(httpd_req_t *req) {
+    char resp[256];
+    snprintf(resp, sizeof(resp), "{\"stage\":\"%s\",\"percent\":%d,\"done\":%lld,\"total\":%lld,\"elapsed\":%d,\"ok\":%s}",
+             s_phone_prog.stage, s_phone_prog.percent, s_phone_prog.done, s_phone_prog.total, s_phone_prog.elapsed, s_phone_prog.ok ? "true" : "false");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_sendstr(req, resp);
+    return ESP_OK;
+}
+
 static bool phone_port_open(const char *ip, int port) {
     int sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (sock < 0) return false;
@@ -881,9 +922,9 @@ esp_err_t http_server_start(void) {
     httpd_uri_t u_ws_shell = { .uri="/ws/shell", .method=HTTP_GET, .handler=ws_shell_handler, .is_websocket=true };
     /* 【手机端文件服务器】启动脚本+安装 */
     httpd_uri_t u_api_psrv_start = { .uri="/api/phone_srv/start", .method=HTTP_GET, .handler=api_phone_srv_start_handler };
-    httpd_uri_t u_api_psrv_install = { .uri="/api/phone_srv/install", .method=HTTP_GET, .handler=api_phone_srv_install_handler };
     httpd_uri_t u_api_psrv_shot = { .uri="/api/phone_srv/screenshot", .method=HTTP_GET, .handler=api_phone_srv_screenshot_handler };
-    httpd_uri_t u_api_psrv_upload = { .uri="/api/phone_srv/upload", .method=HTTP_POST, .handler=api_phone_srv_upload_handler };
+    httpd_uri_t u_api_prog_get = { .uri="/api/phone_srv/progress", .method=HTTP_GET, .handler=api_phone_prog_get_handler };
+    httpd_uri_t u_api_prog_post = { .uri="/api/phone_srv/progress", .method=HTTP_POST, .handler=api_phone_prog_post_handler };
 
     httpd_register_uri_handler(server, &u_root); httpd_register_uri_handler(server, &u_scan);
     httpd_register_uri_handler(server, &u_ws_shell);
@@ -900,8 +941,8 @@ esp_err_t http_server_start(void) {
     httpd_register_uri_handler(server, &u_api_fskey);
     httpd_register_uri_handler(server, &u_api_helper_key); /* 【v66】密钥发放 */
     httpd_register_uri_handler(server, &u_api_psrv_start);
-    httpd_register_uri_handler(server, &u_api_psrv_install);
     httpd_register_uri_handler(server, &u_api_psrv_shot);
-    httpd_register_uri_handler(server, &u_api_psrv_upload);
+    httpd_register_uri_handler(server, &u_api_prog_get);
+    httpd_register_uri_handler(server, &u_api_prog_post);
     started = true; return ESP_OK;
 }

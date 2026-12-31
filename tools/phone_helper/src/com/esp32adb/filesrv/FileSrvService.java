@@ -21,12 +21,14 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URL;
 import java.net.URLDecoder;
 import java.security.PrivateKey;
 import java.util.ArrayList;
@@ -54,6 +56,9 @@ public class FileSrvService extends Service {
     private byte[] adbPub;
     private boolean adbPubTried = false;
     private final Object daemonLock = new Object();
+    private final Object installLock = new Object();
+    private volatile boolean installing = false;
+    private volatile String boardIp = null;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -365,6 +370,88 @@ public class FileSrvService extends Service {
         respond(out, status, "application/json", json.getBytes("UTF-8"), null);
     }
 
+    private void reportProgress(String stage, int percent, long done, long total, int elapsed, boolean ok) {
+        String ip = boardIp;
+        if (ip == null) return;
+        HttpURLConnection c = null;
+        try {
+            String url = "http://" + ip + "/api/phone_srv/progress?stage=" + urlEnc(stage) + "&percent=" + percent
+                    + "&done=" + done + "&total=" + total + "&elapsed=" + elapsed + "&ok=" + (ok ? 1 : 0);
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(800); c.setReadTimeout(800);
+            c.setRequestMethod("POST"); c.setDoOutput(true);
+            c.getOutputStream().close();
+            c.getResponseCode();
+        } catch (Throwable ignored) {}
+        finally { if (c != null) c.disconnect(); }
+    }
+
+    private long targetSize(String path) {
+        try {
+            String o = daemonExec("wc -c < " + AdbLocal.quote(path) + " 2>/dev/null", 3000);
+            for (String ln : o.split("\\n")) {
+                ln = ln.trim();
+                if (ln.matches("[0-9]+")) return Long.parseLong(ln);
+            }
+        } catch (Throwable ignored) {}
+        return 0;
+    }
+
+    /** Async shell install: runs in the daemon background so file manager stays usable; progress goes to the board. */
+    private void runInstall(String name) {
+        long start = System.currentTimeMillis();
+        File apk = new File(dir, name);
+        long srcLen = apk.length();
+        File stageF = new File(dir, ".stage"), bgRes = new File(dir, ".bg_res");
+        bgRes.delete(); stageF.delete();
+        reportProgress("copy", 0, 0, srcLen, 0, false);
+        String target = "/data/local/tmp/adb_srv/" + name;
+        String script = "mkdir -p /data/local/tmp/adb_srv; cp " + AdbLocal.quote(apk.getAbsolutePath()) + " " + AdbLocal.quote(target) + " 2>&1; "
+                + "echo installing > " + AdbLocal.quote(stageF.getAbsolutePath()) + "; chmod 644 " + AdbLocal.quote(stageF.getAbsolutePath()) + " 2>/dev/null; "
+                + "pm install -r " + AdbLocal.quote(target) + " 2>&1; rc=$?; rm -f " + AdbLocal.quote(target) + "; "
+                + "echo done > " + AdbLocal.quote(stageF.getAbsolutePath()) + "; chmod 644 " + AdbLocal.quote(stageF.getAbsolutePath()) + " 2>/dev/null; echo INSTALL_RC=$rc";
+        try {
+            daemonExec("BG " + script, 20000);
+        } catch (Throwable t) {
+            flog("install start failed: " + t);
+            reportProgress("error", 0, 0, 0, 0, false);
+            installing = false;
+            return;
+        }
+        long last = 0;
+        while (true) {
+            if (bgRes.exists() && bgRes.length() > 0) {
+                String o = "";
+                try {
+                    Thread.sleep(80);
+                    o = new String(AdbLocal.readAll(bgRes), "UTF-8");
+                } catch (Throwable ignored) {}
+                bgRes.delete(); stageF.delete();
+                boolean ok = o.contains("INSTALL_RC=0") && o.contains("Success");
+                int elapsed = (int) ((System.currentTimeMillis() - start) / 1000);
+                flog("install " + (ok ? "OK" : "FAIL") + ": " + o.trim());
+                reportProgress(ok ? "done" : "error", ok ? 100 : 0, 0, 0, elapsed, ok);
+                installing = false;
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (now - last >= 1000) {
+                last = now;
+                String st = "copy";
+                if (stageF.exists()) { try { st = new String(AdbLocal.readAll(stageF), "UTF-8").trim(); } catch (Throwable ignored) {} }
+                int elapsed = (int) ((now - start) / 1000);
+                if (st.startsWith("installing")) {
+                    reportProgress("install", -1, 0, 0, elapsed, false);
+                } else {
+                    long copied = targetSize(target);
+                    int pct = srcLen > 0 ? (int) Math.min(100, copied * 100 / srcLen) : 0;
+                    reportProgress("copy", pct, copied, srcLen, elapsed, false);
+                }
+            }
+            try { Thread.sleep(200); } catch (InterruptedException e) { installing = false; return; }
+        }
+    }
+
     private String buildHtml() {
         StringBuilder sb = new StringBuilder();
         sb.append("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>")
@@ -416,6 +503,7 @@ public class FileSrvService extends Service {
                 out.write(h.getBytes("ISO-8859-1")); out.flush(); return;
             }
             if (path.equals("/ping")) {
+                try { String rip = s.getInetAddress().getHostAddress(); if (rip != null && rip.length() > 0) boardIp = rip; } catch (Exception ignored) {}
                 updateToken(queryParam(query, "key"));
                 lastBoard = System.currentTimeMillis();
                 respondJson(out, "200 OK", "{\"ok\":true}"); return;
@@ -511,14 +599,22 @@ public class FileSrvService extends Service {
                 if (cl != null) { try { clen = Long.parseLong(cl); } catch (Exception ignored) {} }
                 File f = new File(dir, name);
                 FileOutputStream fos = new FileOutputStream(f);
-                byte[] buf = new byte[65536]; long got = 0;
+                byte[] buf = new byte[65536]; long got = 0, lastRep = 0;
+                reportProgress("upload", 0, 0, clen, 0, false);
                 while (got < clen) {
                     int want = (int) Math.min(buf.length, clen - got);
                     int r = in.read(buf, 0, want); if (r <= 0) break;
                     fos.write(buf, 0, r); got += r;
+                    long now = System.currentTimeMillis();
+                    if (now - lastRep >= 800) {
+                        lastRep = now;
+                        int pct = clen > 0 ? (int) Math.min(100, got * 100 / clen) : 0;
+                        reportProgress("upload", pct, got, clen, 0, false);
+                    }
                 }
                 fos.close();
                 flog("upload " + name + " got=" + got + " expected=" + clen);
+                reportProgress("upload", 100, got, clen, 0, false);
                 respondJson(out, "200 OK", "{\"ok\":" + (got == clen) + ",\"name\":\"" + esc(name) + "\",\"size\":" + got + "}");
                 return;
             }
@@ -526,14 +622,12 @@ public class FileSrvService extends Service {
                 String name = sanitize(queryParam(query, "name"));
                 File f = new File(dir, name);
                 if (!f.isFile()) { respondJson(out, "404 Not Found", "{\"ok\":false,\"msg\":\"apk not uploaded\"}"); return; }
-                String appPath = f.getAbsolutePath();
-                String script = "mkdir -p /data/local/tmp/adb_srv; cp " + AdbLocal.quote(appPath) + " /data/local/tmp/adb_srv/" + AdbLocal.quote(name) +
-                        "; pm install -r /data/local/tmp/adb_srv/" + AdbLocal.quote(name) + " 2>&1; rc=$?; rm -f /data/local/tmp/adb_srv/" + AdbLocal.quote(name) + "; echo INSTALL_RC=$rc";
-                try {
-                    String o = sh(script, 240000);
-                    boolean ok = o.contains("INSTALL_RC=0") && o.contains("Success");
-                    respondJson(out, ok ? "200 OK" : "500 Internal Server Error", "{\"ok\":" + ok + ",\"result\":\"" + esc(o.trim()) + "\",\"msg\":\"" + esc(o.trim()) + "\"}");
-                } catch (Throwable t) { respondJson(out, "500 Internal Server Error", "{\"ok\":false,\"msg\":\"" + esc(String.valueOf(t.getMessage())) + "\"}"); }
+                synchronized (installLock) {
+                    if (installing) { respondJson(out, "409 Conflict", "{\"ok\":false,\"msg\":\"install already running\"}"); return; }
+                    installing = true;
+                }
+                new Thread(() -> runInstall(name), "fs-install").start();
+                respondJson(out, "200 OK", "{\"ok\":true,\"started\":true,\"name\":\"" + esc(name) + "\"}");
                 return;
             }
             if (path.equals("/delete")) {
