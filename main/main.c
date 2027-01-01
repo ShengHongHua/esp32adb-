@@ -766,7 +766,12 @@ void app_main(void) {
 #else
     ESP_LOGI(TAG, "MEM_PROBE psram: SPIRAM disabled in sdkconfig");
 #endif
-    esp_task_wdt_deinit(); nvs_cmd_init(); log_buffer_init(); syslog_init(); ssd1306_init(); btn_init();
+    /* 尽早初始化 OLED 并显示开机画面：此后的 NVS/crypto/网络初始化期间屏幕都保持启动图，
+       不再让未初始化的花屏持续到主菜单。 */
+    esp_task_wdt_deinit();
+    ssd1306_init();
+    ssd1306_boot_splash();
+    nvs_cmd_init(); log_buffer_init(); syslog_init(); btn_init();
     /* 【彩蛋】没有密钥或密钥长度/位数不对：先双核生成密钥并播放动画，再继续启动 */
     if (!adb_crypto_has_valid_key()) {
         ESP_LOGW(TAG, "ADB key missing or invalid, generating key with easter egg before boot");
