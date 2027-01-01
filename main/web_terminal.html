@@ -107,7 +107,7 @@ body{height:100dvh;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liber
 var termEl=document.getElementById('term'), outEl=document.getElementById('out'), cmdEl=document.getElementById('cmd');
 var PROMPT='~ $ ';
 var outChars=0, ws=null, connected=false, busy=false, buf='', hist=[], hi=-1;
-var shotBusy=false, progTimer=null;
+var shotBusy=false, progTimer=null, lastProgStage='';
 function scrollEnd(){ termEl.scrollTop=termEl.scrollHeight; }
 function autoGrow(){ cmdEl.style.height='auto'; cmdEl.style.height=Math.max(cmdEl.scrollHeight,20)+'px'; scrollEnd(); }
 function focusInput(){ try{ cmdEl.focus({preventScroll:true}); }catch(e){ cmdEl.focus(); } autoGrow(); }
@@ -264,15 +264,26 @@ function progShow(stage,pct,elapsed){
 function progPoll(){
   fetch('/api/phone_srv/progress').then(function(r){return r.json();}).then(function(p){
     if(!p||p.stage==='idle') return;
-    progShow(p.stage,p.percent,p.elapsed);
+    var el=document.getElementById('prog');
+    if(p.stage==='upload'){
+      progShow(p.stage,p.percent,p.elapsed);
+      lastProgStage=p.stage;
+      return;
+    }
+    /* 上传结束：进度条立即消失，安装阶段只写终端，避免遮挡内容 */
+    if(el) el.style.display='none';
+    if(p.stage!==lastProgStage){
+      lastProgStage=p.stage;
+      if(p.stage==='copy') addLine('[安装] 复制到安装目录...');
+      else if(p.stage==='install') addLine('[安装] 正在安装...');
+    }
     if(p.stage==='done'||p.stage==='error'){
       if(progTimer){ clearInterval(progTimer); progTimer=null; }
       addLine('[安装] '+(p.stage==='done'?'完成':'失败'));
-      setTimeout(function(){ document.getElementById('prog').style.display='none'; }, p.stage==='done'?3000:5000);
     }
   }).catch(function(){});
 }
-function progStart(){ if(progTimer) clearInterval(progTimer); progTimer=setInterval(progPoll,600); }
+function progStart(){ if(progTimer) clearInterval(progTimer); lastProgStage=''; progTimer=setInterval(progPoll,600); }
 function progReset(){ fetch('/api/phone_srv/progress?stage=idle&percent=0&done=0&total=0&elapsed=0&ok=0',{method:'POST'}).catch(function(){}); }
 function doInstallPick(){
   var f=document.getElementById('apkInput'); f.value=''; f.click();
@@ -281,16 +292,17 @@ function doInstallPick(){
     var name=file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
     function key(){ return getHelperKey(); }
     function stop(){ if(progTimer){clearInterval(progTimer);progTimer=null;} var e=document.getElementById('prog'); if(e)e.style.display='none'; }
+    var phoneBase = '';
     addLine('[安装] 启动手机端服务...'); progReset(); progStart();
     fetch('/api/phone_srv/start').then(function(r){return r.json();}).then(function(d){
       if(!d.ok) throw new Error(d.msg||'server start failed');
+      phoneBase='http://'+d.phone_ip+':'+d.port;
       return key().then(function(k){
         addLine('[安装] 上传 '+name+' ('+Math.round(file.size/1024)+'KB) 到手机...');
-        var base='http://'+d.phone_ip+':'+d.port;
-        return fetch(base+'/upload?name='+encodeURIComponent(name)+'&k='+encodeURIComponent(k),{method:'POST',headers:{'Content-Type':'text/plain'},body:file});
+        return fetch(phoneBase+'/upload?name='+encodeURIComponent(name)+'&k='+encodeURIComponent(k),{method:'POST',headers:{'Content-Type':'text/plain'},body:file});
       }).then(function(r){ if(!r.ok) throw new Error('upload HTTP '+r.status); return r.json(); })
       .then(function(res){ if(!res.ok) throw new Error(res.msg||'upload failed'); addLine('[安装] 上传完成，开始安装...'); return key(); })
-      .then(function(k2){ return fetch(base+'/install?name='+encodeURIComponent(name)+'&k='+encodeURIComponent(k2)).then(function(r){ return r.json(); }); })
+      .then(function(k2){ return fetch(phoneBase+'/install?name='+encodeURIComponent(name)+'&k='+encodeURIComponent(k2)).then(function(r){ return r.json(); }); })
       .then(function(res){ if(!res.ok) throw new Error(res.msg||'install start failed'); addLine('[安装] 已开始，等待手机端进度...'); });
     }).catch(function(e){ addLine('[安装] 失败: '+e.message); stop(); });
   };

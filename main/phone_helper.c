@@ -99,10 +99,9 @@ static void helper_task(void *arg) {
                 bool ok = ping_phone(ip, 8888, s_key);
                 ESP_LOGD(TAG, "ping %s -> %d", ip, (int)ok);
             }
-        } else if (adb_host_is_usb_plugged()) {
-            /* 切到有线连接时清掉残留 helper；失败（ADB 未就绪）就下次重试 */
-            if (!cleaned && phone_helper_uninstall()) cleaned = true;
         } else {
+            /* 无线 ADB 瞬断时不要把 helper 删掉：文件管理器还要用，且 helper 自己会在
+               5 分钟没有板子心跳后卸载。只有长按退出无线调试时才主动清理。 */
             cleaned = false;
         }
     }
