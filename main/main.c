@@ -1062,10 +1062,12 @@ void app_main(void) {
                 }
                 break;
             }
-        }
+        /* 【修复】while(1) 的右括号原来错放在这里，导致 uart_console_tick/vTaskDelay 在循环外不可达：
+           主循环满速自旋、串口队列永远不处理。这里只关闭 switch，循环继续到 vTaskDelay 之后再结束。 */
         uart_console_tick(); /* 【临时】执行串口控制台挂起的命令 */
         vTaskDelay(pdMS_TO_TICKS(50));
     }
+}
 
 /* 【临时】串口控制台命令执行：由 uart_console_tick() 在主循环上下文调用，避免并发改状态机 */
 void console_exec(int cmd, const char *arg) {

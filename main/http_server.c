@@ -761,7 +761,7 @@ static void start_shell_daemon_ex(bool force) {
        顺手把 helper 加入省电白名单/活跃待机桶，减少被手机系统冻结后文件服务无响应的概率。 */
     char board_ip[24] = {0};
     wifi_get_ip_str(board_ip, sizeof(board_ip));
-    char scmd[512];
+    char scmd[640];
     snprintf(scmd, sizeof(scmd),
              "dumpsys deviceidle whitelist +com.esp32adb.filesrv >/dev/null 2>&1; "
              "cmd appops set com.esp32adb.filesrv RUN_IN_BACKGROUND allow >/dev/null 2>&1; "
