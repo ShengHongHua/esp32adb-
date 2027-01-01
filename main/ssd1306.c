@@ -307,10 +307,22 @@ void ssd1306_draw_back_arrow(uint8_t selected) {
 }
 
 /* 开机画面：
- * - 启动阶段屏幕中央只有一行 ADB DEBUGGER（NVS/crypto/网络初始化期间保持）；
- * - 初始化完成、进入主菜单前，机器人从左侧走进来，把文字一行行吞掉，然后进入菜单。
- * 机器人 28x34，自绘 1-bit 图形，避免引入第三方图片的授权问题。
+ * - 启动阶段屏幕中央只有一行 ADB DEBUGGER（7x9 大字，比原来的 5x7 大一档）；
+ * - 初始化完成、进入主菜单前，侧身机器人从左侧走进来，嘴在右边，文字从嘴里被吞掉；
+ * - 机器人 28x39，自绘 1-bit 图形，不引入第三方图片的授权问题。
  */
+typedef struct { char c; uint8_t rows[9]; } boot_glyph_t;
+static const boot_glyph_t boot_font[] = {
+    {'A', {0x1c, 0x36, 0x63, 0x63, 0x63, 0x7f, 0x63, 0x63, 0x63}},
+    {'B', {0x7e, 0x63, 0x63, 0x63, 0x7e, 0x63, 0x63, 0x63, 0x7e}},
+    {'D', {0x7c, 0x66, 0x63, 0x63, 0x63, 0x63, 0x63, 0x66, 0x7c}},
+    {'E', {0x7f, 0x60, 0x60, 0x60, 0x7c, 0x60, 0x60, 0x60, 0x7f}},
+    {'G', {0x3e, 0x63, 0x60, 0x60, 0x67, 0x63, 0x63, 0x63, 0x3e}},
+    {'R', {0x7e, 0x63, 0x63, 0x63, 0x7e, 0x6c, 0x66, 0x63, 0x63}},
+    {'U', {0x63, 0x63, 0x63, 0x63, 0x63, 0x63, 0x63, 0x63, 0x3e}},
+    {' ', {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}},
+};
+
 static void boot_fill_rect(int x0, int y0, int x1, int y1, int rad) {
     for (int y = y0; y <= y1; y++) {
         for (int x = x0; x <= x1; x++) {
@@ -342,64 +354,81 @@ static void boot_line(int x0, int y0, int x1, int y1, int thick) {
     }
 }
 
-static void boot_draw_text(int clip_x) {
-    const char *txt = "ADB DEBUGGER";
-    int i = 0;
-    while (txt[i] && (28 + i * 6 + 5) < clip_x) i++;
-    if (txt[i]) ssd1306_draw_str_big_ascii(28 + i * 6, 28, txt + i, 1);
+static void boot_draw_glyph(int x, int y, char c) {
+    for (size_t i = 0; i < sizeof(boot_font) / sizeof(boot_font[0]); i++) {
+        if (boot_font[i].c != c) continue;
+        for (int row = 0; row < 9; row++) {
+            uint8_t v = boot_font[i].rows[row];
+            for (int col = 0; col < 7; col++) {
+                if (!(v & (0x40 >> col))) continue;
+                set_pixel(x + col, y + row);
+                set_pixel(x + col + 1, y + row);   /* 加粗 1px */
+            }
+        }
+        return;
+    }
 }
 
-static void boot_draw_robot(int rx, int ry, int pose, int mouth, int blink) {
-    static const uint8_t head_hw[9] = {4, 5, 6, 7, 8, 8, 8, 8, 9};
-    boot_line(rx + 8, ry + 7, rx + 3, ry + 1, 2);
-    boot_line(rx + 18, ry + 7, rx + 23, ry + 1, 2);
-    for (int y = 6; y <= 14; y++) {
-        int hw = head_hw[y - 6];
-        for (int x = 13 - hw; x <= 13 + hw; x++) set_pixel(rx + x, ry + y);
+/* 只画嘴右侧还没被吃掉的字符；嘴前面（左侧）的整字消失。 */
+static void boot_draw_text(int clip_x) {
+    const char *txt = "ADB DEBUGGER";
+    for (int i = 0; txt[i]; i++) {
+        int cx = 16 + i * 8;
+        if (cx + 6 < clip_x) continue;
+        boot_draw_glyph(cx, 27, txt[i]);
     }
-    boot_fill_rect(rx + 4, ry + 14, rx + 22, ry + 15, 0);
+}
+
+/* 侧身机器人：面朝右；嘴在头部右侧，文字从嘴里消失；行走时腿前后交替。 */
+static void boot_draw_robot(int rx, int ry, int pose, int mouth, int blink) {
+    boot_line(rx + 13, ry + 7, rx + 8, ry + 1, 2);
+    boot_line(rx + 19, ry + 7, rx + 24, ry + 1, 2);
+    boot_fill_rect(rx + 6, ry + 4, rx + 27, ry + 18, 6);
     if (mouth) {
-        for (int y = 13; y <= 14; y++)
-            for (int x = 11; x <= 14; x++) clear_pixel(rx + x, ry + y);
+        for (int y = 10; y <= 18; y++)
+            for (int x = 22; x <= 27; x++) clear_pixel(rx + x, ry + y);
+    } else {
+        for (int x = 22; x <= 27; x++) clear_pixel(rx + x, ry + 15);
     }
     if (blink) {
-        for (int x = 8; x <= 9; x++) clear_pixel(rx + x, ry + 10);
-        for (int x = 17; x <= 18; x++) clear_pixel(rx + x, ry + 10);
+        for (int x = 19; x <= 20; x++) clear_pixel(rx + x, ry + 8);
     } else {
-        for (int y = 10; y <= 11; y++) {
-            for (int x = 8; x <= 9; x++) clear_pixel(rx + x, ry + y);
-            for (int x = 17; x <= 18; x++) clear_pixel(rx + x, ry + y);
-        }
+        for (int y = 7; y <= 8; y++)
+            for (int x = 19; x <= 20; x++) clear_pixel(rx + x, ry + y);
     }
-    boot_fill_rect(rx + 5, ry + 18, rx + 22, ry + 29, 3);
-    boot_fill_rect(rx + 0, ry + 18, rx + 3, ry + 28, 2);
-    boot_fill_rect(rx + 24, ry + 18, rx + 27, ry + 28, 2);
-    int l1 = pose ? 4 : 5;
-    int l2 = pose ? 5 : 4;
-    boot_fill_rect(rx + 7, ry + 29, rx + 10, ry + 29 + l1, 1);
-    boot_fill_rect(rx + 17, ry + 29, rx + 20, ry + 29 + l2, 1);
+    boot_fill_rect(rx + 8, ry + 21, rx + 24, ry + 32, 4);
+    int armdy = pose ? -1 : 0;
+    boot_fill_rect(rx + 17, ry + 22 + armdy, rx + 22, ry + 31 + armdy, 2);
+    boot_fill_rect(rx + 9, ry + 22 - armdy, rx + 12, ry + 29 - armdy, 1);
+    if (pose == 0) {
+        boot_fill_rect(rx + 8, ry + 32, rx + 12, ry + 38, 1);
+        boot_fill_rect(rx + 18, ry + 32, rx + 22, ry + 38, 1);
+    } else {
+        boot_fill_rect(rx + 10, ry + 32, rx + 14, ry + 38, 1);
+        boot_fill_rect(rx + 16, ry + 32, rx + 20, ry + 38, 1);
+    }
 }
 
 void ssd1306_boot_splash(void) {
     if (!s_present) return;
     ssd1306_clear();
-    ssd1306_draw_str_big_ascii(28, 28, "ADB DEBUGGER", 1);
+    boot_draw_text(0);
     ssd1306_update();
 }
 
 void ssd1306_boot_animation(void) {
     if (!s_present) return;
-    for (int x = -30; x <= 84; x += 6) {
+    for (int x = -32; x <= 84; x += 6) {
         ssd1306_clear();
-        boot_draw_text(x + 28);
-        int eating = (x >= 0 && x <= 72);
-        boot_draw_robot(x, 18, ((x + 30) / 6) & 1, eating, 0);
+        int mouth = (x + 27 >= 16 && x <= 84);
+        boot_draw_text(x + 27);
+        boot_draw_robot(x, 17, ((x + 32) / 6) & 1, mouth, 0);
         ssd1306_update_pages(2, 6);
         vTaskDelay(pdMS_TO_TICKS(28));
     }
     for (int i = 0; i < 3; i++) {
         ssd1306_clear();
-        boot_draw_robot(84, 18, 0, 0, i == 1);
+        boot_draw_robot(90, 17, 0, 0, i == 1);
         ssd1306_update_pages(2, 6);
         vTaskDelay(pdMS_TO_TICKS(150));
     }
