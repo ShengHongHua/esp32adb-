@@ -73,7 +73,7 @@ static bool i2c_probe(uint8_t addr) {
 void ssd1306_init(void) {
     i2c_config_t conf = {
         .mode = I2C_MODE_MASTER, .sda_io_num = I2C_SDA_IO, .scl_io_num = I2C_SCL_IO,
-        .sda_pullup_en = GPIO_PULLUP_ENABLE, .scl_pullup_en = GPIO_PULLUP_ENABLE, .master.clk_speed = 400000,  /* 【Bad Apple】100kHz→400kHz，刷帧从~100ms降到~25ms */
+        .sda_pullup_en = GPIO_PULLUP_ENABLE, .scl_pullup_en = GPIO_PULLUP_ENABLE, .master.clk_speed = 100000,  /* 400kHz 在 WiFi 负载下让旧 I2C 驱动的 ISR 卡死并触发中断看门狗；先回到稳定的 100kHz */
     };
     i2c_param_config(I2C_NUM, &conf); i2c_driver_install(I2C_NUM, conf.mode, 0, 0, 0);
     if (i2c_probe(0x3C)) s_addr = 0x3C; else if (i2c_probe(0x3D)) s_addr = 0x3D; else return;
