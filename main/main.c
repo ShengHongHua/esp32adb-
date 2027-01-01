@@ -79,6 +79,7 @@ static bool s_bootstrap_mode = false;
 static char s_tcp_last_ip[20] = {0};
 static int s_tcp_retry = 0;
 static bool s_phone_auto_kicked = false;
+static uint32_t s_last_adb_probe = 0;
 static bool s_cmd_sent = false;
 static int s_select_idx = 0;
 static bool s_port_no_check = false;   // 不同网络经用户确认后：只执行一次，不做检查/验证
@@ -985,6 +986,24 @@ void app_main(void) {
                 if (adb_tcp_is_ready()) {
                     strncpy(s_tcp_last_ip, adb_tcp_get_current_ip(), sizeof(s_tcp_last_ip) - 1);
                     s_tcp_retry = 0;
+                    /* 掉网时 event bit 可能还保持“已连接”；定期用现有 ADB 连接做真实探测 */
+                    uint32_t probe_now = (uint32_t)esp_log_timestamp();
+                    if ((uint32_t)(probe_now - s_last_adb_probe) >= 5000) {
+                        s_last_adb_probe = probe_now;
+                        adb_host_lock();
+                        esp_err_t pe = adb_host_probe(1500);
+                        adb_host_unlock();
+                        if (pe != ESP_OK) {
+                            ESP_LOGW(TAG, "ADB liveness probe failed, return to scan");
+                            adb_tcp_stop();
+                            s_bootstrap_mode = false;
+                            s_tcp_retry = 0;
+                            s_state = STATE_WLAN_SCAN;
+                            s_scan_started = false;
+                            s_dirty = true;
+                            break;
+                        }
+                    }
                     char local_ip[20] = {0};
                     wifi_get_ip_str(local_ip, sizeof(local_ip));
                     ssd1306_clear(); 

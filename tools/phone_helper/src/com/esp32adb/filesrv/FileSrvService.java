@@ -69,6 +69,7 @@ public class FileSrvService extends Service {
     private final AtomicInteger activeRequests = new AtomicInteger();
     private volatile Uri debugLogUri = null;
     private volatile boolean debugExportWarned = false;
+    private final Object fileOpLock = new Object();
     private volatile long lastBoardPollLog = 0;
 
     @Override public void onCreate() {
@@ -79,7 +80,10 @@ public class FileSrvService extends Service {
         if (!dir.exists()) dir.mkdirs();
         try {
             File[] stale = dir.listFiles();
-            if (stale != null) for (File f : stale) if (f.isFile() && f.getName().toLowerCase().endsWith(".apk")) f.delete();
+            if (stale != null) for (File f : stale) {
+                String n = f.getName();
+                if (f.isFile() && (n.toLowerCase().endsWith(".apk") || n.startsWith("up_") || n.startsWith("dl_") || n.equals(".up.tmp") || n.equals(".dl.tmp"))) f.delete();
+            }
         } catch (Throwable ignored) {}
         startForeground(1, buildNotification());
         running = true;
@@ -358,7 +362,7 @@ public class FileSrvService extends Service {
         while (running) {
             try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
             if (!running) return;
-            if (System.currentTimeMillis() - lastBoard > HEARTBEAT_TIMEOUT_MS && activeRequests.get() == 0) {
+            if (System.currentTimeMillis() - lastBoard > HEARTBEAT_TIMEOUT_MS) {
                 Log.w(TAG, "no board heartbeat for " + HEARTBEAT_TIMEOUT_MS + "ms, self-uninstall");
                 running = false;
                 try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
@@ -695,7 +699,7 @@ public class FileSrvService extends Service {
             if (path.equals("/download")) {
                 String p = queryParam(query, "path");
                 if (p == null || p.isEmpty()) { respondJson(out, "400 Bad Request", "{\"ok\":false,\"msg\":\"missing path\"}"); return; }
-                File tmp = new File(dir, ".dl.tmp");
+                File tmp = new File(dir, ".dl." + System.nanoTime() + ".tmp");
                 try {
                     tmp.delete();
                     String o = sh("cp " + AdbLocal.quote(p) + " " + AdbLocal.quote(tmp.getAbsolutePath()) + " 2>&1; chmod 644 " + AdbLocal.quote(tmp.getAbsolutePath()) + " 2>/dev/null", 120000);
@@ -719,8 +723,9 @@ public class FileSrvService extends Service {
                 long clen = 0;
                 String cl = headerValue(headers, "Content-Length");
                 if (cl != null) { try { clen = Long.parseLong(cl); } catch (Exception ignored) {} }
-                File tmp = new File(dir, ".up.tmp");
+                File tmp = null;
                 try {
+                    tmp = File.createTempFile("up_", ".tmp", dir);
                     FileOutputStream fos = new FileOutputStream(tmp);
                     byte[] buf = new byte[65536]; long got = 0;
                     while (got < clen) {
@@ -731,12 +736,15 @@ public class FileSrvService extends Service {
                     fos.close();
                     tmp.setReadable(true, false);
                     flog("uploadpath start target=" + p + " got=" + got + "/" + clen);
-                    String o = sh("cp " + AdbLocal.quote(tmp.getAbsolutePath()) + " " + AdbLocal.quote(p) + " 2>&1", 120000);
+                    String o;
+                    synchronized (fileOpLock) {
+                        o = sh("cp -f " + AdbLocal.quote(tmp.getAbsolutePath()) + " " + AdbLocal.quote(p) + " 2>&1", 120000);
+                    }
                     boolean ok = (got == clen) && o.contains("RC=0");
                     flog("uploadpath result ok=" + ok + " target=" + p + " rc=" + o.trim());
                     respondJson(out, ok ? "200 OK" : "500 Internal Server Error", "{\"ok\":" + ok + ",\"size\":" + got + ",\"msg\":\"" + esc(o.trim()) + "\"}");
                 } catch (Throwable t) { flog("uploadpath ERR target=" + p + ": " + t); respondJson(out, "500 Internal Server Error", "{\"ok\":false,\"msg\":\"" + esc(String.valueOf(t.getMessage())) + "\"}"); }
-                finally { tmp.delete(); }
+                finally { if (tmp != null) tmp.delete(); }
                 return;
             }
             if (path.equals("/move")) {

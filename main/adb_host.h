@@ -19,6 +19,7 @@ esp_err_t adb_host_exec_cmd_capture(const char *cmd, char *out, size_t max_len);
 typedef void (*adb_shell_chunk_cb_t)(const uint8_t *data, size_t len, void *ctx);
 esp_err_t adb_host_exec_cmd_stream(const char *cmd, adb_shell_chunk_cb_t cb, void *ctx);
 esp_err_t adb_host_exec_cmd_stream_to(const char *cmd, adb_shell_chunk_cb_t cb, void *ctx, int recv_timeout_ms);
+esp_err_t adb_host_probe(int timeout_ms);
 esp_err_t adb_host_get_serial(char *sn_out, size_t max_len);
 const char* adb_tcp_get_current_ip(void);
 

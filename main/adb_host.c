@@ -442,6 +442,20 @@ static esp_err_t adb_exec_cmd_stream_impl(const char *cmd, adb_shell_chunk_cb_t 
     free(chunk); return ESP_OK;
 }
 
+/* 轻量 ADB 会话活性探测：复用现有 TCP 连接，不发起新的 TCP 连接（iPhone 热点下新连接常被隔离） */
+esp_err_t adb_host_probe(int timeout_ms) {
+    if (!(xEventGroupGetBits(s_events) & ADB_SESSION_READY)) return ESP_ERR_INVALID_STATE;
+    if (!s_tcp_mode) return ESP_OK;
+    uint32_t lid = ++s_local_id;
+    char *service = "shell:true";
+    esp_err_t err = adb_send_msg(A_OPEN, lid, 0, service, strlen(service) + 1);
+    if (err != ESP_OK) return err;
+    adb_msg_header_t resp;
+    if (adb_wait_okay(lid, &resp, timeout_ms) != ESP_OK) return ESP_FAIL;
+    adb_send_msg(A_CLSE, lid, resp.arg0, NULL, 0);
+    return ESP_OK;
+}
+
 esp_err_t adb_host_exec_cmd_stream(const char *cmd, adb_shell_chunk_cb_t cb, void *ctx) {
     return adb_exec_cmd_stream_impl(cmd, cb, ctx, 60000);
 }
