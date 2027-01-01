@@ -299,6 +299,18 @@ function progPoll(){
   }).catch(function(){});
 }
 function progStart(){ if(progTimer) clearInterval(progTimer); lastProgStage=''; progTimer=setInterval(progPoll,600); }
+function uploadApkXhr(base,name,key,file){
+  return new Promise(function(resolve,reject){
+    var xhr=new XMLHttpRequest();
+    xhr.open('POST', base+'/upload?name='+encodeURIComponent(name)+'&k='+encodeURIComponent(key));
+    xhr.timeout=300000;
+    xhr.setRequestHeader('Content-Type','text/plain');
+    xhr.onload=function(){ var d; try{ d=JSON.parse(xhr.responseText); }catch(e){ reject(new Error('上传响应异常 HTTP '+xhr.status)); return; } resolve({status:xhr.status,d:d}); };
+    xhr.onerror=function(){ reject(new Error('上传网络失败')); };
+    xhr.ontimeout=function(){ reject(new Error('上传超时')); };
+    xhr.send(file);
+  });
+}
 function progReset(){ fetch('/api/phone_srv/progress?stage=idle&percent=0&done=0&total=0&elapsed=0&ok=0',{method:'POST'}).catch(function(){}); }
 function doInstallPick(){
   var f=document.getElementById('apkInput'); f.value=''; f.click();
@@ -324,9 +336,9 @@ function doInstallPick(){
     addLine('[安装] 准备手机端服务...'); progReset(); progStart();
     target().then(function(t){
       phoneBase='http://'+t.phone_ip+':'+t.port;
-      return fetch(phoneBase+'/upload?name='+encodeURIComponent(name)+'&k='+encodeURIComponent(t.key),{method:'POST',headers:{'Content-Type':'text/plain'},body:file})
-      .then(function(r){ if(!r.ok) throw new Error('upload HTTP '+r.status); return r.json(); })
-      .then(function(res){ if(!res.ok) throw new Error(res.msg||'upload failed'); addLine('[安装] 上传完成，通知开发板安装...'); stop();
+      addLine('[安装] 直传 '+t.phone_ip+':'+t.port+' ...');
+      return uploadApkXhr(phoneBase,name,t.key,file)
+      .then(function(r){ if(r.status<200||r.status>=300) throw new Error('upload HTTP '+r.status); if(!r.d||!r.d.ok) throw new Error((r.d&&r.d.msg)||'upload failed'); addLine('[安装] 上传完成 '+Math.round(file.size/1024)+'KB，通知开发板安装...'); stop();
         return fetch(longBase()+'/api/phone_srv/install?name='+encodeURIComponent(name),{cache:'no-store'}).then(function(r){ return r.json(); });
       })
       .then(function(res){ if(!res.ok) throw new Error(res.msg||'install failed'); addLine('[安装] 开发板安装完成'); });
