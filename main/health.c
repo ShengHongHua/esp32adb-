@@ -1,5 +1,6 @@
 #include "health.h"
 #include "adb_host.h"
+#include "phone_helper.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -38,10 +39,12 @@ static void health_task(void *arg) {
         if (n > 0) {
             req[n] = 0;
             if (strstr(req, "GET /health") || strstr(req, "GET / ")) {
-                char body[160];
+                char body[420];
                 int adb = adb_tcp_is_ready() ? 1 : 0;
-                snprintf(body, sizeof(body), "{\"ok\":true,\"board\":true,\"adb_ok\":%s,\"uptime\":%u}",
-                         adb ? "true" : "false", (unsigned)(esp_log_timestamp() / 1000));
+                const char *pip = adb ? adb_tcp_get_current_ip() : "";
+                if (!pip) pip = "";
+                snprintf(body, sizeof(body), "{\"ok\":true,\"board\":true,\"adb_ok\":%s,\"phone_ip\":\"%s\",\"key\":\"%s\",\"uptime\":%u}",
+                         adb ? "true" : "false", pip, phone_helper_current_key(), (unsigned)(esp_log_timestamp() / 1000));
                 char hdr[256];
                 int hl = snprintf(hdr, sizeof(hdr),
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",

@@ -820,7 +820,7 @@ static esp_err_t api_helper_key_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-#define HELPER_VERSION "adbfs-21"
+#define HELPER_VERSION "adbfs-22"
 
 static void get_phone_lan_ip(char *out, size_t n) {
     adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", out, n);
@@ -1152,9 +1152,11 @@ esp_err_t http_server_start(void) {
         httpd_uri_t l_shot = { .uri="/api/screenshot", .method=HTTP_GET, .handler=api_screenshot_handler };
         httpd_uri_t l_rec = { .uri="/api/screenrecord", .method=HTTP_GET, .handler=api_screenrecord_handler };
         httpd_uri_t l_part = { .uri="/api/screenrecord/part", .method=HTTP_GET, .handler=api_screenrecord_part_handler };
+        httpd_uri_t l_psrv = { .uri="/api/phone_srv/start", .method=HTTP_GET, .handler=api_phone_srv_start_handler };
         httpd_register_uri_handler(long_srv, &l_shot);
         httpd_register_uri_handler(long_srv, &l_rec);
         httpd_register_uri_handler(long_srv, &l_part);
+        httpd_register_uri_handler(long_srv, &l_psrv);
         ESP_LOGI("http_srv", "long httpd on :8083 (core1)");
     } else {
         ESP_LOGW("http_srv", "long httpd start failed on :8083");

@@ -240,15 +240,19 @@ public class FileSrvService extends Service {
     private void requestBoardDaemon() {
         String ip = boardIp;
         if (ip == null || ip.isEmpty()) return;
-        HttpURLConnection c = null;
-        try {
-            c = (HttpURLConnection) new URL("http://" + ip + "/api/phone_srv/start?force=1").openConnection();
-            c.setConnectTimeout(1500); c.setReadTimeout(12000);
-            c.setRequestMethod("GET");
-            c.getResponseCode();
-            flog("requested board daemon restart");
-        } catch (Throwable t) { flog("board daemon restart request failed: " + t); }
-        finally { if (c != null) c.disconnect(); }
+        int[] ports = {8083, 80}; /* 优先独立长请求端口，避免主 httpd 被长操作堵住 */
+        for (int port : ports) {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/api/phone_srv/start?force=1").openConnection();
+                c.setConnectTimeout(1500); c.setReadTimeout(12000);
+                c.setRequestMethod("GET");
+                c.getResponseCode();
+                flog("requested board daemon restart port=" + port);
+                return;
+            } catch (Throwable t) { flog("board daemon restart request failed port=" + port + ": " + t); }
+            finally { if (c != null) c.disconnect(); }
+        }
     }
 
     /** Prefer the shell daemon; if it is dead, ask the board to restart it. Never use blocking local ADB here. */
