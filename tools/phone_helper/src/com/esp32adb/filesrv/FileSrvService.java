@@ -5,10 +5,16 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ContentUris;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
+import android.database.Cursor;
+import android.provider.MediaStore;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.IBinder;
 import android.util.Log;
 
@@ -61,6 +67,8 @@ public class FileSrvService extends Service {
     private volatile boolean installing = false;
     private volatile String boardIp = null;
     private final AtomicInteger activeRequests = new AtomicInteger();
+    private volatile Uri debugLogUri = null;
+    private volatile boolean debugExportWarned = false;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -78,6 +86,19 @@ public class FileSrvService extends Service {
         new Thread(this::watchdogLoop, "fs-watchdog").start();
         new Thread(this::hbLoop, "fs-hb").start();
         new Thread(this::boardLoop, "fs-board").start();
+        try {
+            final Thread.UncaughtExceptionHandler oldHandler = Thread.getDefaultUncaughtExceptionHandler();
+            Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+                @Override public void uncaughtException(Thread t, Throwable e) {
+                    try {
+                        flog("FATAL thread=" + t.getName() + ": " + Log.getStackTraceString(e));
+                        exportDebugLog();
+                    } catch (Throwable ignored) {}
+                    if (oldHandler != null) oldHandler.uncaughtException(t, e);
+                }
+            });
+        } catch (Throwable ignored) {}
+        new Thread(this::debugExportLoop, "fs-debugexport").start();
         Log.i(TAG, "service started, dir=" + dir.getAbsolutePath() + " port=" + PORT);
         flog("service started");
     }
@@ -115,6 +136,7 @@ public class FileSrvService extends Service {
     private synchronized void flog(String msg) {
         try {
             File f = new File(dir, "helper.log");
+            if (f.length() > 1536 * 1024) f.delete(); /* 临时调试日志，限制体积 */
             FileOutputStream fos = new FileOutputStream(f, true);
             fos.write((System.currentTimeMillis() + " " + msg + "\n").getBytes("UTF-8"));
             fos.close();
@@ -267,6 +289,59 @@ public class FileSrvService extends Service {
                 finally { if (c != null) c.disconnect(); }
             }
             try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
+        }
+    }
+
+    /** 临时诊断日志：每 5 秒把 helper.log 导出到手机 Download/esp32adb_helper_debug.log（Android 10+） */
+    private void debugExportLoop() {
+        if (Build.VERSION.SDK_INT < 29) return;
+        while (running) {
+            try { exportDebugLog(); } catch (Throwable ignored) {}
+            try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
+        }
+    }
+
+    private void exportDebugLog() {
+        if (Build.VERSION.SDK_INT < 29) return;
+        try {
+            File log = new File(dir, "helper.log");
+            if (!log.isFile()) return;
+            byte[] data = AdbLocal.readAll(log);
+            String header = "=== esp32adb helper debug log ===\n"
+                    + "model=" + Build.MANUFACTURER + " " + Build.MODEL + "\n"
+                    + "android=" + Build.VERSION.RELEASE + " sdk=" + Build.VERSION.SDK_INT + "\n"
+                    + "boardIp=" + boardIp + " keySet=" + (curKey != null) + "\n"
+                    + "exportedAt=" + System.currentTimeMillis() + "\n\n";
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            bos.write(header.getBytes("UTF-8")); bos.write(data);
+            ContentResolver cr = getContentResolver();
+            Uri collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+            Uri uri = debugLogUri;
+            if (uri == null) {
+                Cursor c = null;
+                try {
+                    c = cr.query(collection, new String[]{MediaStore.MediaColumns._ID},
+                            MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                            new String[]{"esp32adb_helper_debug.log", Environment.DIRECTORY_DOWNLOADS + "/"}, null);
+                    if (c != null && c.moveToFirst()) uri = ContentUris.withAppendedId(collection, c.getLong(0));
+                } catch (Throwable ignored) {} finally { if (c != null) c.close(); }
+            }
+            if (uri == null) {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.MediaColumns.DISPLAY_NAME, "esp32adb_helper_debug.log");
+                cv.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/");
+                uri = cr.insert(collection, cv);
+            }
+            if (uri == null) return;
+            OutputStream os = cr.openOutputStream(uri, "wt");
+            if (os == null) os = cr.openOutputStream(uri);
+            if (os == null) return;
+            os.write(bos.toByteArray()); os.close();
+            debugLogUri = uri;
+        } catch (Throwable t) {
+            debugLogUri = null;
+            if (!debugExportWarned) { debugExportWarned = true; Log.w(TAG, "debug log export failed: " + t); }
         }
     }
 
@@ -545,6 +620,7 @@ public class FileSrvService extends Service {
             int q = target.indexOf('?');
             if (q >= 0) { path = target.substring(0, q); query = target.substring(q + 1); }
             String key = queryParam(query, "k");
+            if (!path.equals("/ping") && !path.equals("/status")) flog("REQ " + method + " " + path + " key=" + (key != null && key.length() > 0 ? "y" : "n"));
 
             if (method.equals("OPTIONS")) {
                 String h = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -643,10 +719,12 @@ public class FileSrvService extends Service {
                     }
                     fos.close();
                     tmp.setReadable(true, false);
+                    flog("uploadpath start target=" + p + " got=" + got + "/" + clen);
                     String o = sh("cp " + AdbLocal.quote(tmp.getAbsolutePath()) + " " + AdbLocal.quote(p) + " 2>&1", 120000);
                     boolean ok = (got == clen) && o.contains("RC=0");
+                    flog("uploadpath result ok=" + ok + " target=" + p + " rc=" + o.trim());
                     respondJson(out, ok ? "200 OK" : "500 Internal Server Error", "{\"ok\":" + ok + ",\"size\":" + got + ",\"msg\":\"" + esc(o.trim()) + "\"}");
-                } catch (Throwable t) { respondJson(out, "500 Internal Server Error", "{\"ok\":false,\"msg\":\"" + esc(String.valueOf(t.getMessage())) + "\"}"); }
+                } catch (Throwable t) { flog("uploadpath ERR target=" + p + ": " + t); respondJson(out, "500 Internal Server Error", "{\"ok\":false,\"msg\":\"" + esc(String.valueOf(t.getMessage())) + "\"}"); }
                 finally { tmp.delete(); }
                 return;
             }
@@ -706,6 +784,7 @@ public class FileSrvService extends Service {
             respondJson(out, "404 Not Found", "{\"error\":\"unknown endpoint\"}");
         } catch (Throwable t) {
             Log.w(TAG, "connection error: " + t);
+            flog("CONN ERR: " + t);
         } finally { activeRequests.decrementAndGet(); try { s.close(); } catch (Exception ignored) {} }
     }
 }
