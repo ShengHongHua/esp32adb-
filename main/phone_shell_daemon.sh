@@ -57,12 +57,14 @@ while [ -d "$D" ]; do
   fi
 
   # 2) helper HTTP server alive? .hb is rewritten by the app every 5s.
+  # HONOR/MagicOS freezes the app after a few seconds even with a foreground service
+  # and a wake lock, so revive aggressively (stale >4s, at most once per 2s).
   if [ $((NOW - LAST_SELF)) -ge 2 ]; then
     LAST_SELF=$NOW
     HB=$(stat -c %Y "$D/.hb" 2>/dev/null)
     case "$HB" in ''|*[!0-9]*) HB=0 ;; esac
-    if [ "$HB" -eq 0 ] || [ $((NOW - HB)) -ge 12 ]; then
-      if [ $((NOW - LAST_REVIVE)) -ge 5 ]; then
+    if [ "$HB" -eq 0 ] || [ $((NOW - HB)) -ge 4 ]; then
+      if [ $((NOW - LAST_REVIVE)) -ge 2 ]; then
         LAST_REVIVE=$NOW
         log "helper heartbeat stale; revive"
         am start -n com.esp32adb.filesrv/.Starter >/dev/null 2>&1
