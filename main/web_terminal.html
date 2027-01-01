@@ -236,19 +236,15 @@ function downloadBlob(blob){
 }
 function getHelperKey(){ return fetch('/api/helper/key').then(function(r){return r.json();}).then(function(d){ if(!d.ok||!d.key) throw new Error('no helper key'); return d.key; }); }
 function doDirect(){
-  var w=window.open('about:blank','_blank');
-  addLine('[文件] 启动手机端文件管理器...');
-  fetch('/api/phone_srv/start').then(function(r){return r.json();}).then(function(d){
-    if(!d.ok||!d.phone_ip) throw new Error(d.msg||'phone server not ready');
-    return getHelperKey().then(function(k){
-      var u='http://'+d.phone_ip+':'+d.port+'/?k='+encodeURIComponent(k)+'&esp='+encodeURIComponent(location.hostname);
-      if(w) w.location=u; else window.open(u,'_blank');
-    });
-  }).catch(function(e){
-    if(w) try{w.close();}catch(x){}
-    addLine('[文件] '+e.message+'，尝试手机直传...');
-    fetch('/api/phone_direct').then(function(r){return r.json();}).then(function(d){ if(d.ok) window.open(d.url,'_blank'); else addLine('[文件] '+d.msg); }).catch(function(){ addLine('[文件] 请求失败'); });
-  });
+  addLine('[文件] 打开手机端文件管理器...');
+  fetch('http://'+location.hostname+':8082/health',{cache:'no-store'}).then(function(r){return r.json();}).then(function(h){
+    if(!h || !h.adb_ok || !h.phone_ip) throw new Error('手机端服务未就绪，请先连接无线调试');
+    var base=(h.client_ip===h.phone_ip) ? 'http://127.0.0.1:8888' : ('http://'+h.phone_ip+':8888');
+    var u=base+'/?k='+encodeURIComponent(h.key||'')+'&esp='+encodeURIComponent(location.hostname);
+    var w=window.open(u,'_blank');
+    if(!w) addLine('[文件] 新窗口被浏览器拦截，请允许弹窗后重试');
+    else addLine('[文件] 文件管理已打开');
+  }).catch(function(e){ addLine('[文件] '+e.message); });
 }
 function doUninstall(){ var p=prompt('要卸载的包名:'); if(p&&p.trim()){ closeMenu(); sendRaw('pm uninstall '+p.trim()); } }
 function interceptCmd(c){

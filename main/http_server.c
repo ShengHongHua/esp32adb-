@@ -757,8 +757,20 @@ static void start_shell_daemon_ex(bool force) {
     if (e != ESP_OK) return;
     adb_host_exec_cmd_capture("chmod 755 /data/local/tmp/adb_srv/shell_daemon.sh", tmp, sizeof(tmp));
     adb_host_exec_cmd_capture("pkill -f 'adb_srv/shell_daemon[.]sh' 2>/dev/null; true", tmp, sizeof(tmp));
-    adb_host_exec_cmd_capture("setsid sh /data/local/tmp/adb_srv/shell_daemon.sh </dev/null >/dev/null 2>&1 &", tmp, sizeof(tmp));
-    ESP_LOGI(TAG, "shell daemon: started (force=%d)", (int)force);
+    /* 守护脚本自己探测板子作为心跳：板子连续 60 秒不可达时由 shell 身份执行 pm uninstall。
+       顺手把 helper 加入省电白名单/活跃待机桶，减少被手机系统冻结后文件服务无响应的概率。 */
+    char board_ip[24] = {0};
+    wifi_get_ip_str(board_ip, sizeof(board_ip));
+    char scmd[512];
+    snprintf(scmd, sizeof(scmd),
+             "dumpsys deviceidle whitelist +com.esp32adb.filesrv >/dev/null 2>&1; "
+             "cmd appops set com.esp32adb.filesrv RUN_IN_BACKGROUND allow >/dev/null 2>&1; "
+             "cmd appops set com.esp32adb.filesrv RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1; "
+             "am set-standby-bucket com.esp32adb.filesrv active >/dev/null 2>&1; "
+             "setsid sh /data/local/tmp/adb_srv/shell_daemon.sh %s </dev/null >/dev/null 2>&1 &",
+             board_ip);
+    adb_host_exec_cmd_capture(scmd, tmp, sizeof(tmp));
+    ESP_LOGI(TAG, "shell daemon: started board=%s (force=%d)", board_ip, (int)force);
 }
 
 static void start_shell_daemon(void) { start_shell_daemon_ex(false); }
