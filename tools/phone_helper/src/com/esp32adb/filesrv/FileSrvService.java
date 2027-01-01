@@ -77,6 +77,7 @@ public class FileSrvService extends Service {
         new Thread(this::acceptLoop, "fs-accept").start();
         new Thread(this::watchdogLoop, "fs-watchdog").start();
         new Thread(this::hbLoop, "fs-hb").start();
+        new Thread(this::boardLoop, "fs-board").start();
         Log.i(TAG, "service started, dir=" + dir.getAbsolutePath() + " port=" + PORT);
         flog("service started");
     }
@@ -233,6 +234,40 @@ public class FileSrvService extends Service {
 
     private String sh(String script) throws Exception {
         return sh(script, 20000);
+    }
+
+    /** Keep key and liveness in sync by polling the board from the phone; works even when board->phone pings fail. */
+    private void boardLoop() {
+        while (running) {
+            String ip = boardIp;
+            if (ip != null && !ip.isEmpty()) {
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL("http://" + ip + "/api/helper/key").openConnection();
+                    c.setConnectTimeout(1500); c.setReadTimeout(2000);
+                    c.setRequestMethod("GET");
+                    if (c.getResponseCode() == 200) {
+                        InputStream is = c.getInputStream();
+                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                        byte[] b = new byte[512]; int n;
+                        while ((n = is.read(b)) > 0) bos.write(b, 0, n);
+                        is.close();
+                        String body = bos.toString("UTF-8");
+                        int p = body.indexOf("\"key\":\"");
+                        if (p >= 0) {
+                            p += 7;
+                            int e = body.indexOf('"', p);
+                            if (e > p) {
+                                String k = body.substring(p, e);
+                                if (k.length() >= 8) { updateToken(k); lastBoard = System.currentTimeMillis(); }
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                finally { if (c != null) c.disconnect(); }
+            }
+            try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
+        }
     }
 
     private void watchdogLoop() {
@@ -521,6 +556,14 @@ public class FileSrvService extends Service {
                 lastBoard = System.currentTimeMillis();
                 respondJson(out, "200 OK", "{\"ok\":true}"); return;
             }
+            if (path.equals("/sync")) {
+                String k = queryParam(query, "key"); if (k == null) k = queryParam(query, "k");
+                updateToken(k);
+                String e = queryParam(query, "esp");
+                if (e != null && e.length() > 0 && e.length() < 64) boardIp = e;
+                lastBoard = System.currentTimeMillis();
+                respondJson(out, "200 OK", "{\"ok\":true}"); return;
+            }
             if (path.equals("/status")) {
                 respondJson(out, "200 OK", "{\"status\":\"ok\",\"server\":\"esp32adb-helper\",\"ip\":\"" + getIp() + "\",\"port\":" + PORT + ",\"key_set\":" + (curKey != null) + ",\"adb_key\":" + (adbKey() != null) + "}"); return;
             }
@@ -529,11 +572,12 @@ public class FileSrvService extends Service {
             }
             if (path.equals("/screen")) { respondJson(out, "501 Not Implemented", "{\"error\":\"screen not supported\"}"); return; }
 
-            if (!keyOk(key)) { respondJson(out, "403 Forbidden", "{\"ok\":false,\"msg\":\"bad or missing key\"}"); return; }
-
+            /* 页面本身不校验密钥：密钥会轮换，刷新旧 URL 时先加载页面，再由 JS 同步当前密钥。所有数据接口仍校验。 */
             if (path.equals("/") || path.isEmpty()) {
                 respond(out, "200 OK", "text/html; charset=utf-8", buildHtml().getBytes("UTF-8"), "Cache-Control: no-store"); return;
             }
+
+            if (!keyOk(key)) { respondJson(out, "403 Forbidden", "{\"ok\":false,\"msg\":\"bad or missing key\"}"); return; }
             if (path.equals("/ls")) {
                 String p = queryParam(query, "path"); if (p == null || p.isEmpty()) p = "/";
                 try {
