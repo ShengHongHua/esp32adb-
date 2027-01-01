@@ -22,6 +22,7 @@
 static const char *TAG = "wifi";
 static EventGroupHandle_t s_wifi_event_group;
 static int s_retry_num = 0;
+static bool s_sta_was_connected = false;
 static bool s_netif_inited = false;
 static esp_netif_t *s_netif_sta = NULL;
 static esp_netif_t *s_netif_ap = NULL;
@@ -88,18 +89,20 @@ static void wifi_event_handler(void* arg, esp_event_base_t event_base, int32_t e
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
-        if (s_retry_num < 3) {
-            esp_wifi_connect();
+        /* 初次配网失败只重试 3 次；一旦成功连上过，之后掉线就持续自动重连，避免板子直接失联 */
+        if (s_sta_was_connected || s_retry_num < 3) {
             s_retry_num++;
-            ESP_LOGI(TAG, "retry to connect to the AP");
+            if (s_retry_num <= 5 || (s_retry_num % 20) == 0) ESP_LOGI(TAG, "retry to connect to the AP (#%d)", s_retry_num);
+            esp_wifi_connect();
         } else {
             xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
+            ESP_LOGI(TAG, "connect to the AP fail");
         }
-        ESP_LOGI(TAG, "connect to the AP fail");
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t* event = (ip_event_got_ip_t*) event_data;
         ESP_LOGI(TAG, "got ip:%d.%d.%d.%d", (int)(event->ip_info.ip.addr&0xff), (int)((event->ip_info.ip.addr>>8)&0xff), (int)((event->ip_info.ip.addr>>16)&0xff), (int)((event->ip_info.ip.addr>>24)&0xff));
         s_retry_num = 0;
+        s_sta_was_connected = true;
         xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_AP_STACONNECTED) {
         ESP_LOGI(TAG, "Station connected to AP");
@@ -160,6 +163,9 @@ bool wifi_sta_connect(void) {
     strncpy((char*)wifi_config.sta.ssid, ssid, sizeof(wifi_config.sta.ssid));
     strncpy((char*)wifi_config.sta.password, pass, sizeof(wifi_config.sta.password));
 
+    s_sta_was_connected = false;
+    s_retry_num = 0;
+    xEventGroupClearBits(s_wifi_event_group, WIFI_CONNECTED_BIT | WIFI_FAIL_BIT);
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
