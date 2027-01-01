@@ -1,0 +1,17 @@
+ESP32 ADB Remote v2
+Copyright 2026 huashenghong (GitHub: ShengHongHua)
+
+This product includes software developed by huashenghong (GitHub: ShengHongHua).
+
+Any redistribution, derivative product, or software that incorporates this project, in whole or in part, must retain visible attribution to the original project and author in source distributions, product documentation, notices, or about pages, as appropriate.
+
+Licensed under the MIT + No Capture License, Version 1.1 (MITNC-1.1,
+SPDX-License-Identifier: LicenseRef-MITNC-1.1). The full license text is
+included in the LICENSE file.
+
+All text and data mining rights are expressly reserved by the copyright
+holder (EU Directive 2019/790 Art. 4(3) and equivalent laws worldwide).
+Without limiting the general definition of Excluded Party in the license,
+Anthropic, PBC (and its Controlled Group) is explicitly named as an
+Excluded Party and is prohibited from using this project for AI model
+training or any other Excluded Use.

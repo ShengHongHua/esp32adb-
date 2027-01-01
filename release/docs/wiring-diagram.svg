@@ -1,0 +1,356 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1640" viewBox="0 0 1800 1640" role="img" aria-labelledby="title desc">
+<title id="title">ESP32-S3 ADB 终端 v149 接线与连接图</title>
+<desc id="desc">Wiring and connection diagram: SSD1306 OLED on GPIO1/GPIO2, BOOT button on GPIO0, USB-UART bridge on UART0 GPIO43/GPIO44, native USB OTG GPIO19/GPIO20 to target Android phone, and wireless topology (2.4GHz LAN, board web UI :80, health :8082, long requests :8083, helper APK HTTP :8888, ADB over TCP 5555).</desc>
+<defs>
+  <linearGradient id="hdr" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#0a1422"/>
+    <stop offset="0.55" stop-color="#0f2038"/>
+    <stop offset="1" stop-color="#173656"/>
+  </linearGradient>
+  <linearGradient id="hdrline" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#2563eb"/>
+    <stop offset="0.5" stop-color="#14b8a6"/>
+    <stop offset="1" stop-color="#f59e0b"/>
+  </linearGradient>
+  <filter id="shadow" x="-8%" y="-8%" width="116%" height="120%">
+    <feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#0f1b2d" flood-opacity="0.09"/>
+  </filter>
+  <marker id="arr-red" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto-start-reverse" viewBox="0 0 12 12"><path d="M1 1.2 L11 6 L1 10.8 Z" fill="#dc2626"/></marker>
+<marker id="arr-orange" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto-start-reverse" viewBox="0 0 12 12"><path d="M1 1.2 L11 6 L1 10.8 Z" fill="#ea580c"/></marker>
+<marker id="arr-slate" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto-start-reverse" viewBox="0 0 12 12"><path d="M1 1.2 L11 6 L1 10.8 Z" fill="#475569"/></marker>
+<marker id="arr-blue" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto-start-reverse" viewBox="0 0 12 12"><path d="M1 1.2 L11 6 L1 10.8 Z" fill="#2563eb"/></marker>
+<marker id="arr-purple" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto-start-reverse" viewBox="0 0 12 12"><path d="M1 1.2 L11 6 L1 10.8 Z" fill="#7c3aed"/></marker>
+<marker id="arr-teal" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto-start-reverse" viewBox="0 0 12 12"><path d="M1 1.2 L11 6 L1 10.8 Z" fill="#0d9488"/></marker>
+<marker id="arr-gpio" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto-start-reverse" viewBox="0 0 12 12"><path d="M1 1.2 L11 6 L1 10.8 Z" fill="#0e7490"/></marker>
+<marker id="arr-cyan" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto-start-reverse" viewBox="0 0 12 12"><path d="M1 1.2 L11 6 L1 10.8 Z" fill="#0891b2"/></marker>
+<marker id="arr-amber" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto-start-reverse" viewBox="0 0 12 12"><path d="M1 1.2 L11 6 L1 10.8 Z" fill="#f59e0b"/></marker>
+</defs>
+<rect width="1800" height="1640" fill="#eef3fa"/>
+<rect width="1800" height="140" fill="url(#hdr)"/>
+<rect y="136" width="1800" height="4" fill="url(#hdrline)"/>
+<g fill="none" stroke="#3b82f6" opacity="0.14"><circle cx="1752" cy="6" r="150" stroke-width="1.4"/><circle cx="1752" cy="6" r="104" stroke-width="1.2"/><circle cx="1752" cy="6" r="62" stroke-width="1"/></g>
+<g fill="#f8fafc"><rect x="1640" y="32" width="96" height="42" rx="21" fill="#2563eb" opacity="0.96"/></g>
+<g filter="url(#shadow)"><rect x="40" y="150" width="1016" height="850" rx="18" fill="#ffffff" stroke="#d7e0ee" stroke-width="1.5"/><rect x="1078" y="150" width="682" height="850" rx="18" fill="#ffffff" stroke="#d7e0ee" stroke-width="1.5"/></g>
+<circle cx="66" cy="178" r="15" fill="#2563eb"/>
+<circle cx="1104" cy="178" r="15" fill="#0d9488"/>
+<line x1="64" y1="202" x2="1032" y2="202" stroke="#e2e8f0" stroke-width="1.2" stroke-linecap="round"/>
+<line x1="1102" y1="202" x2="1736" y2="202" stroke="#e2e8f0" stroke-width="1.2" stroke-linecap="round"/>
+<g filter="url(#shadow)"><rect x="40" y="1022" width="1720" height="554" rx="18" fill="#ffffff" stroke="#d7e0ee" stroke-width="1.5"/></g>
+<rect x="58" y="1080" width="1684" height="40" rx="8" fill="#16233a"/>
+<rect x="58" y="1120" width="1684" height="36" fill="#f6f9fe"/>
+<line x1="58" y1="1156" x2="1742" y2="1156" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<circle cx="84" cy="1138" r="4" fill="#dc2626"/>
+<rect x="58" y="1156" width="1684" height="36" fill="#ffffff"/>
+<line x1="58" y1="1192" x2="1742" y2="1192" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<circle cx="84" cy="1174" r="4" fill="#475569"/>
+<rect x="58" y="1192" width="1684" height="36" fill="#f6f9fe"/>
+<line x1="58" y1="1228" x2="1742" y2="1228" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<circle cx="84" cy="1210" r="4" fill="#2563eb"/>
+<rect x="58" y="1228" width="1684" height="36" fill="#ffffff"/>
+<line x1="58" y1="1264" x2="1742" y2="1264" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<circle cx="84" cy="1246" r="4" fill="#2563eb"/>
+<rect x="58" y="1264" width="1684" height="36" fill="#f6f9fe"/>
+<line x1="58" y1="1300" x2="1742" y2="1300" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<circle cx="84" cy="1282" r="4" fill="#0e7490"/>
+<rect x="58" y="1300" width="1684" height="36" fill="#ffffff"/>
+<line x1="58" y1="1336" x2="1742" y2="1336" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<circle cx="84" cy="1318" r="4" fill="#7c3aed"/>
+<rect x="58" y="1336" width="1684" height="36" fill="#f6f9fe"/>
+<line x1="58" y1="1372" x2="1742" y2="1372" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<circle cx="84" cy="1354" r="4" fill="#7c3aed"/>
+<rect x="58" y="1372" width="1684" height="36" fill="#ffffff"/>
+<line x1="58" y1="1408" x2="1742" y2="1408" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<circle cx="84" cy="1390" r="4" fill="#0d9488"/>
+<rect x="58" y="1408" width="1684" height="36" fill="#f6f9fe"/>
+<line x1="58" y1="1444" x2="1742" y2="1444" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<circle cx="84" cy="1426" r="4" fill="#0d9488"/>
+<rect x="58" y="1444" width="1684" height="36" fill="#ffffff"/>
+<line x1="58" y1="1480" x2="1742" y2="1480" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<circle cx="84" cy="1462" r="4" fill="#ea580c"/>
+<rect x="58" y="1480" width="1684" height="36" fill="#f6f9fe"/>
+<line x1="58" y1="1516" x2="1742" y2="1516" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<circle cx="84" cy="1498" r="4" fill="#475569"/>
+<rect x="58" y="1516" width="1684" height="36" fill="#ffffff"/>
+<line x1="58" y1="1552" x2="1742" y2="1552" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<circle cx="84" cy="1534" r="4" fill="#f59e0b"/>
+<line x1="310" y1="1120" x2="310" y2="1552" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<line x1="310" y1="1088" x2="310" y2="1112" stroke="#ffffff" stroke-width="1" stroke-linecap="round" opacity="0.14"/>
+<line x1="560" y1="1120" x2="560" y2="1552" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<line x1="560" y1="1088" x2="560" y2="1112" stroke="#ffffff" stroke-width="1" stroke-linecap="round" opacity="0.14"/>
+<line x1="900" y1="1120" x2="900" y2="1552" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<line x1="900" y1="1088" x2="900" y2="1112" stroke="#ffffff" stroke-width="1" stroke-linecap="round" opacity="0.14"/>
+<line x1="58" y1="1120" x2="1742" y2="1120" stroke="#e8eef6" stroke-width="1" stroke-linecap="round"/>
+<line x1="150" y1="1605" x2="178" y2="1605" stroke="#dc2626" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="236" y1="1605" x2="264" y2="1605" stroke="#ea580c" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="356" y1="1605" x2="384" y2="1605" stroke="#475569" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="440" y1="1605" x2="468" y2="1605" stroke="#2563eb" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="580" y1="1605" x2="608" y2="1605" stroke="#7c3aed" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="670" y1="1605" x2="698" y2="1605" stroke="#0d9488" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="820" y1="1605" x2="848" y2="1605" stroke="#0e7490" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="942" y1="1605" x2="970" y2="1605" stroke="#0891b2" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="7 5"/>
+<g id="wires">
+<line x1="400" y1="316" x2="400" y2="356" stroke="#dc2626" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="470" y1="316" x2="470" y2="356" stroke="#475569" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="570" y1="316" x2="570" y2="356" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="660" y1="316" x2="660" y2="356" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="370" y1="430" x2="272" y2="430" stroke="#7c3aed" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arr-purple)"/>
+<line x1="272" y1="470" x2="370" y2="470" stroke="#7c3aed" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arr-purple)"/>
+<line x1="272" y1="520" x2="370" y2="520" stroke="#ea580c" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="272" y1="560" x2="370" y2="560" stroke="#475569" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="165" y1="584" x2="165" y2="630" stroke="#64748b" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="470" y1="666" x2="470" y2="776" stroke="#0e7490" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="580" y1="666" x2="580" y2="776" stroke="#475569" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="730" y1="430" x2="850" y2="430" stroke="#0d9488" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arr-teal)"/>
+<line x1="730" y1="470" x2="850" y2="470" stroke="#0d9488" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arr-teal)"/>
+<line x1="730" y1="520" x2="850" y2="520" stroke="#ea580c" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arr-orange)"/>
+<line x1="730" y1="560" x2="850" y2="560" stroke="#475569" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="1419" y1="272" x2="1419" y2="292" stroke="#0891b2" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="7 5"/>
+<line x1="1150" y1="292" x2="1630" y2="292" stroke="#0891b2" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="7 5"/>
+<line x1="1150" y1="292" x2="1150" y2="660" stroke="#0891b2" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="7 5" marker-end="url(#arr-cyan)"/>
+<line x1="1220" y1="292" x2="1220" y2="330" stroke="#0891b2" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="7 5" marker-end="url(#arr-cyan)"/>
+<line x1="1628" y1="292" x2="1628" y2="330" stroke="#0891b2" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="7 5" marker-end="url(#arr-cyan)"/>
+<line x1="1420" y1="450" x2="1516" y2="450" stroke="#0891b2" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="7 5" marker-end="url(#arr-cyan)"/>
+<line x1="1300" y1="560" x2="1300" y2="660" stroke="#0891b2" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="7 5" marker-end="url(#arr-cyan)"/>
+</g>
+<g id="cards">
+<rect x="370" y="216" width="360" height="100" rx="12" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+<rect x="386" y="232" width="64" height="32" rx="4" fill="#0b1220" stroke="#334155" stroke-width="1"/>
+<text x="418" y="253" font-size="12" fill="#7dd3fc" text-anchor="middle" font-family="DejaVu Sans Mono, Consolas, monospace" font-weight="700">ADB</text>
+<rect x="370" y="356" width="360" height="310" rx="16" fill="#16233a" stroke="#0b1220" stroke-width="1.5"/>
+<rect x="376" y="362" width="348" height="298" rx="12" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1"/>
+<rect x="478" y="444" width="144" height="60" rx="9" fill="#22344f" stroke="#3b5273" stroke-width="1.2"/>
+<rect x="650" y="574" width="64" height="36" rx="6" fill="#22344f" stroke="#3b5273" stroke-width="1.2"/>
+<rect x="58" y="396" width="214" height="188" rx="12" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.5"/>
+<rect x="58" y="630" width="214" height="160" rx="12" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="400" y="776" width="290" height="90" rx="12" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+<rect x="58" y="816" width="287" height="172" rx="12" fill="#fff7ed" stroke="#fdba74" stroke-width="1.5"/>
+<circle cx="80" cy="844" r="11" fill="#f59e0b"/>
+<rect x="370" y="890" width="662" height="98" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="850" y="356" width="174" height="276" rx="12" fill="#f0fdfa" stroke="#5eead4" stroke-width="1.5"/>
+<rect x="946" y="342" width="80" height="24" rx="12" fill="#ccfbf1" stroke="#5eead4" stroke-width="1.2"/>
+<rect x="1102" y="216" width="634" height="56" rx="14" fill="#ecfeff" stroke="#67e8f9" stroke-width="1.5"/>
+<rect x="1180" y="330" width="240" height="230" rx="14" fill="#16233a" stroke="#0b1220" stroke-width="1.5"/>
+<rect x="1186" y="336" width="228" height="218" rx="10" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="1516" y="330" width="220" height="280" rx="14" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+<rect x="1102" y="660" width="300" height="140" rx="12" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+<rect x="1440" y="640" width="296" height="160" rx="12" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.5"/>
+<rect x="1102" y="826" width="634" height="162" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<line x1="1196" y1="472" x2="1404" y2="472" stroke="#ffffff" stroke-width="1" stroke-linecap="round" opacity="0.16"/>
+<line x1="1532" y1="454" x2="1720" y2="454" stroke="#bbf7d0" stroke-width="1.2" stroke-linecap="round"/>
+<line x1="1532" y1="520" x2="1720" y2="520" stroke="#bbf7d0" stroke-width="1.2" stroke-linecap="round"/>
+</g>
+<g id="pins">
+<circle cx="400" cy="316" r="3.1" fill="#dc2626"/>
+<circle cx="400" cy="356" r="3.1" fill="#dc2626"/>
+<circle cx="470" cy="316" r="3.1" fill="#475569"/>
+<circle cx="470" cy="356" r="3.1" fill="#475569"/>
+<circle cx="570" cy="316" r="3.1" fill="#2563eb"/>
+<circle cx="570" cy="356" r="3.1" fill="#2563eb"/>
+<circle cx="660" cy="316" r="3.1" fill="#2563eb"/>
+<circle cx="660" cy="356" r="3.1" fill="#2563eb"/>
+<circle cx="370" cy="430" r="3.1" fill="#7c3aed"/>
+<circle cx="272" cy="470" r="3.1" fill="#7c3aed"/>
+<circle cx="272" cy="520" r="3.1" fill="#ea580c"/>
+<circle cx="370" cy="520" r="3.1" fill="#ea580c"/>
+<circle cx="272" cy="560" r="3.1" fill="#475569"/>
+<circle cx="370" cy="560" r="3.1" fill="#475569"/>
+<circle cx="165" cy="584" r="3.1" fill="#64748b"/>
+<circle cx="165" cy="630" r="3.1" fill="#64748b"/>
+<circle cx="470" cy="666" r="3.1" fill="#0e7490"/>
+<circle cx="470" cy="776" r="3.1" fill="#0e7490"/>
+<circle cx="580" cy="666" r="3.1" fill="#475569"/>
+<circle cx="580" cy="776" r="3.1" fill="#475569"/>
+<circle cx="730" cy="430" r="3.1" fill="#0d9488"/>
+<circle cx="730" cy="470" r="3.1" fill="#0d9488"/>
+<circle cx="730" cy="520" r="3.1" fill="#ea580c"/>
+<circle cx="730" cy="560" r="3.1" fill="#475569"/>
+<circle cx="850" cy="560" r="3.1" fill="#475569"/>
+<circle cx="1420" cy="450" r="3.1" fill="#0891b2"/>
+<circle cx="1300" cy="560" r="3.1" fill="#0891b2"/>
+</g>
+<g id="text">
+<text x="100" y="1143" font-size="13.5" fill="#0f172a" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">OLED VCC</text>
+<text x="330" y="1143" font-size="13.5" fill="#0f172a" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">3.3V</text>
+<text x="580" y="1143" font-size="13.5" fill="#1e293b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">OLED VCC</text>
+<text x="920" y="1143" font-size="13" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">3.3V 供电（SSD1306）</text>
+<text x="100" y="1179" font-size="13.5" fill="#0f172a" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">OLED GND</text>
+<text x="330" y="1179" font-size="13.5" fill="#0f172a" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GND</text>
+<text x="580" y="1179" font-size="13.5" fill="#1e293b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">OLED GND</text>
+<text x="920" y="1179" font-size="13" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">共地 common ground</text>
+<text x="100" y="1215" font-size="13.5" fill="#0f172a" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">OLED SCL</text>
+<text x="330" y="1215" font-size="13.5" fill="#0f172a" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GPIO1</text>
+<text x="580" y="1215" font-size="13.5" fill="#1e293b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">OLED SCL</text>
+<text x="920" y="1215" font-size="13" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">软件 I²C（bit-bang）；地址 0x3C/0x3D 自动探测</text>
+<text x="100" y="1251" font-size="13.5" fill="#0f172a" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">OLED SDA</text>
+<text x="330" y="1251" font-size="13.5" fill="#0f172a" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GPIO2</text>
+<text x="580" y="1251" font-size="13.5" fill="#1e293b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">OLED SDA</text>
+<text x="920" y="1251" font-size="13" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">软件 I²C（bit-bang）；与 SCL 成对</text>
+<text x="100" y="1287" font-size="13.5" fill="#0f172a" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">BOOT 按键</text>
+<text x="330" y="1287" font-size="13.5" fill="#0f172a" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GPIO0</text>
+<text x="580" y="1287" font-size="13.5" fill="#1e293b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">按键 → GND</text>
+<text x="920" y="1287" font-size="13" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">低电平有效，内部上拉；GPIO0 = BOOT strap 引脚</text>
+<text x="100" y="1323" font-size="13.5" fill="#0f172a" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">UART0 TX</text>
+<text x="330" y="1323" font-size="13.5" fill="#0f172a" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GPIO43</text>
+<text x="580" y="1323" font-size="13.5" fill="#1e293b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">USB-UART RXD</text>
+<text x="920" y="1323" font-size="13" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">交叉连接；烧录 / 串口日志 115200 8N1</text>
+<text x="100" y="1359" font-size="13.5" fill="#0f172a" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">UART0 RX</text>
+<text x="330" y="1359" font-size="13.5" fill="#0f172a" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GPIO44</text>
+<text x="580" y="1359" font-size="13.5" fill="#1e293b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">USB-UART TXD</text>
+<text x="920" y="1359" font-size="13" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">交叉连接；串口控制台 / 烧录</text>
+<text x="100" y="1395" font-size="13.5" fill="#0f172a" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">USB OTG D-</text>
+<text x="330" y="1395" font-size="13.5" fill="#0f172a" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GPIO19</text>
+<text x="580" y="1395" font-size="13.5" fill="#1e293b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">目标手机 D-</text>
+<text x="920" y="1395" font-size="13" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">有线 USB ADB（可选 Optional）</text>
+<text x="100" y="1431" font-size="13.5" fill="#0f172a" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">USB OTG D+</text>
+<text x="330" y="1431" font-size="13.5" fill="#0f172a" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GPIO20</text>
+<text x="580" y="1431" font-size="13.5" fill="#1e293b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">目标手机 D+</text>
+<text x="920" y="1431" font-size="13" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">有线 USB ADB（可选 Optional）</text>
+<text x="100" y="1467" font-size="13.5" fill="#0f172a" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">USB OTG 5V</text>
+<text x="330" y="1467" font-size="13.5" fill="#0f172a" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">VBUS / 5V</text>
+<text x="580" y="1467" font-size="13.5" fill="#1e293b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">目标手机 VBUS</text>
+<text x="920" y="1467" font-size="13" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">USB Host 供电；与手机共地 GND</text>
+<text x="100" y="1503" font-size="13.5" fill="#0f172a" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">地线 GND</text>
+<text x="330" y="1503" font-size="13.5" fill="#0f172a" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GND</text>
+<text x="580" y="1503" font-size="13.5" fill="#1e293b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">所有设备 GND</text>
+<text x="920" y="1503" font-size="13" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">共地是必须的；USB-C、OTG、OLED、按键共地</text>
+<text x="100" y="1539" font-size="13.5" fill="#0f172a" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">下载模式</text>
+<text x="330" y="1539" font-size="13.5" fill="#0f172a" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GPIO0 + RESET</text>
+<text x="580" y="1539" font-size="13.5" fill="#1e293b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">BOOT + RESET</text>
+<text x="920" y="1539" font-size="13" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">按住 BOOT 再按 RESET；或按住 BOOT 再插 USB 进入 ROM 下载模式</text>
+<text x="100" y="1106" font-size="13.5" fill="#f8fafc" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">信号 Signal</text>
+<text x="330" y="1106" font-size="13.5" fill="#f8fafc" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">ESP32-S3 引脚 Pin</text>
+<text x="580" y="1106" font-size="13.5" fill="#f8fafc" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">连接到 Connect To</text>
+<text x="920" y="1106" font-size="13.5" fill="#f8fafc" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">说明 Notes</text>
+<text x="186" y="1611" font-size="12" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">3.3V</text>
+<text x="272" y="1611" font-size="12" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">5V / VBUS</text>
+<text x="392" y="1611" font-size="12" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">GND</text>
+<text x="476" y="1611" font-size="12" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">I²C (SCL/SDA)</text>
+<text x="616" y="1611" font-size="12" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">UART</text>
+<text x="706" y="1611" font-size="12" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">USB 数据 D-/D+</text>
+<text x="856" y="1611" font-size="12" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">GPIO / 按键</text>
+<text x="978" y="1611" font-size="12" fill="#475569" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">无线链路 Wireless</text>
+<text x="66" y="184" font-size="17" fill="#ffffff" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">1</text>
+<text x="92" y="186" font-size="21" fill="#0f1b2d" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">板载接线 · 有线 ADB</text>
+<text x="1032" y="184" font-size="11.5" fill="#94a3b8" font-weight="400" text-anchor="end" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif" letter-spacing="1.4">WIRED / ON-BOARD WIRING</text>
+<text x="462" y="247" font-size="18.5" fill="#0f1b2d" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">SSD1306 OLED 128×64</text>
+<text x="462" y="272" font-size="12.5" fill="#64748b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">I²C 0x3C / 0x3D · 软件 I²C bit-bang</text>
+<text x="550" y="302" font-size="12.5" fill="#334155" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">VCC→3.3V · GND→GND · SCL→GPIO1 · SDA→GPIO2</text>
+<text x="550" y="408" font-size="25" fill="#f8fafc" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">ESP32-S3 开发板</text>
+<text x="550" y="431" font-size="12" fill="#9fb3d1" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">Dev Board · 16MB Flash · 8MB PSRAM</text>
+<text x="550" y="470" font-size="15" fill="#dbeafe" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">ESP32-S3</text>
+<text x="550" y="492" font-size="10.5" fill="#93c5fd" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">双核 240MHz</text>
+<text x="550" y="530" font-size="11" fill="#9fb3d1" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">USB OTG · UART0 · I²C · ADB Host</text>
+<text x="682" y="597" font-size="11" fill="#cbd5e1" font-weight="700" text-anchor="middle" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">RESET</text>
+<text x="400" y="377" font-size="12" fill="#fca5a5" font-weight="400" text-anchor="middle" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">3.3V</text>
+<text x="470" y="377" font-size="12" fill="#cbd5e1" font-weight="400" text-anchor="middle" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GND</text>
+<text x="570" y="377" font-size="12" fill="#93c5fd" font-weight="400" text-anchor="middle" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GPIO1</text>
+<text x="660" y="377" font-size="12" fill="#93c5fd" font-weight="400" text-anchor="middle" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GPIO2</text>
+<text x="386" y="434" font-size="12.5" fill="#c4b5fd" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">TX 43</text>
+<text x="386" y="474" font-size="12.5" fill="#c4b5fd" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">RX 44</text>
+<text x="386" y="524" font-size="12.5" fill="#fdba74" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">5V</text>
+<text x="386" y="564" font-size="12.5" fill="#cbd5e1" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GND</text>
+<text x="714" y="434" font-size="12.5" fill="#5eead4" font-weight="400" text-anchor="end" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">D- 19</text>
+<text x="714" y="474" font-size="12.5" fill="#5eead4" font-weight="400" text-anchor="end" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">D+ 20</text>
+<text x="714" y="524" font-size="12.5" fill="#fdba74" font-weight="400" text-anchor="end" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">5V</text>
+<text x="714" y="564" font-size="12.5" fill="#cbd5e1" font-weight="400" text-anchor="end" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GND</text>
+<text x="470" y="656" font-size="12" fill="#93c5fd" font-weight="400" text-anchor="middle" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GPIO0</text>
+<text x="580" y="656" font-size="12" fill="#cbd5e1" font-weight="400" text-anchor="middle" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GND</text>
+<text x="321" y="416" font-size="11.5" fill="#6d28d9" font-weight="600" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">TX → RXD</text>
+<text x="321" y="456" font-size="11.5" fill="#6d28d9" font-weight="600" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">TXD → RX</text>
+<text x="321" y="506" font-size="11" fill="#c2410c" font-weight="600" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">5V</text>
+<text x="321" y="546" font-size="11" fill="#475569" font-weight="600" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">GND</text>
+<text x="72" y="426" font-size="14" fill="#4c1d95" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">USB-UART 桥接</text>
+<text x="72" y="448" font-size="12" fill="#6d28d9" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">CH343 / CH9102</text>
+<text x="72" y="468" font-size="10.5" fill="#64748b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">（随板卡型号）</text>
+<text x="72" y="500" font-size="11" fill="#64748b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">板载 USB-C</text>
+<text x="260" y="434" font-size="12" fill="#5b21b6" font-weight="400" text-anchor="end" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">RXD</text>
+<text x="260" y="474" font-size="12" fill="#5b21b6" font-weight="400" text-anchor="end" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">TXD</text>
+<text x="260" y="524" font-size="12" fill="#c2410c" font-weight="400" text-anchor="end" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">5V</text>
+<text x="260" y="564" font-size="12" fill="#475569" font-weight="400" text-anchor="end" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GND</text>
+<text x="177" y="612" font-size="11" fill="#64748b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">USB-C</text>
+<text x="165" y="662" font-size="16" fill="#0f1b2d" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">PC / 电脑</text>
+<text x="165" y="688" font-size="12.5" fill="#1e293b" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">USB-C 线</text>
+<text x="165" y="712" font-size="12.5" fill="#1e293b" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">烧录 + 串口日志</text>
+<text x="165" y="742" font-size="11.5" fill="#2563eb" font-weight="400" text-anchor="middle" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">/dev/ttyACM0 · COMx</text>
+<text x="165" y="766" font-size="11.5" fill="#64748b" font-weight="400" text-anchor="middle" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">115200 · 8N1</text>
+<text x="460" y="716" font-size="11.5" fill="#0e7490" font-weight="400" text-anchor="end" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GPIO0</text>
+<text x="570" y="716" font-size="11.5" fill="#475569" font-weight="400" text-anchor="end" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GND</text>
+<text x="545" y="808" font-size="17" fill="#0f1b2d" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">BOOT 按键 / Button</text>
+<text x="545" y="833" font-size="12.5" fill="#1e293b" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">GPIO0 → GND · 低电平有效</text>
+<text x="545" y="855" font-size="11.5" fill="#64748b" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">内部上拉 · BOOT strap 引脚</text>
+<text x="80" y="850" font-size="13" fill="#ffffff" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">!</text>
+<text x="98" y="850" font-size="14" fill="#9a3412" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">下载模式 / Download Mode</text>
+<text x="74" y="881" font-size="12.5" fill="#7c2d12" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">① 按住 BOOT(GPIO0)，再按 RESET</text>
+<text x="74" y="905" font-size="12.5" fill="#7c2d12" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">② 或按住 BOOT，再插入 USB</text>
+<text x="74" y="931" font-size="11.5" fill="#9a3412" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">RESET 键在板上；BOOT = GPIO0 (strap)</text>
+<text x="74" y="955" font-size="10.5" fill="#9a3412" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">Hold BOOT, press RESET — or hold BOOT</text>
+<text x="74" y="974" font-size="10.5" fill="#9a3412" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">while plugging USB.</text>
+<text x="388" y="918" font-size="13.5" fill="#0f1b2d" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">供电与共地 / Power &amp; Ground</text>
+<text x="388" y="943" font-size="12.5" fill="#1e293b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">USB-C 5V → 板载 LDO → 3.3V（OLED 使用 3.3V）</text>
+<text x="388" y="967" font-size="12.5" fill="#1e293b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">OTG 的 5V/VBUS 给目标手机；所有设备必须共地 (GND)</text>
+<text x="986" y="358" font-size="10" fill="#0f766e" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">可选 Optional</text>
+<text x="937" y="392" font-size="17" fill="#0f1b2d" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">Android 手机</text>
+<text x="937" y="412" font-size="11" fill="#64748b" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">Target Phone</text>
+<text x="862" y="434" font-size="12" fill="#0f766e" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">D-</text>
+<text x="862" y="474" font-size="12" fill="#0f766e" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">D+</text>
+<text x="862" y="524" font-size="12" fill="#c2410c" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">5V</text>
+<text x="862" y="564" font-size="12" fill="#475569" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">GND</text>
+<text x="937" y="590" font-size="13.5" fill="#0f766e" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">有线 ADB</text>
+<text x="937" y="610" font-size="10.5" fill="#64748b" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">Wired ADB · Optional</text>
+<text x="790" y="392" font-size="12.5" fill="#0f1b2d" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">USB-A / OTG 线</text>
+<text x="790" y="411" font-size="10.5" fill="#64748b" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">原生 USB OTG</text>
+<text x="790" y="508" font-size="11" fill="#ea580c" font-weight="600" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">5V / VBUS →</text>
+<text x="790" y="602" font-size="10.5" fill="#64748b" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">共地 Common GND</text>
+<text x="1104" y="184" font-size="17" fill="#ffffff" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">2</text>
+<text x="1130" y="186" font-size="20" fill="#0f1b2d" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">无线连接 · Wireless ADB + Web UI + Helper</text>
+<text x="1736" y="184" font-size="11.5" fill="#94a3b8" font-weight="400" text-anchor="end" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif" letter-spacing="1.4">WIRELESS</text>
+<text x="1419" y="240" font-size="16" fill="#155e75" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">2.4GHz 局域网 / PC 热点</text>
+<text x="1419" y="261" font-size="11.5" fill="#0e7490" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">板、目标手机、浏览器必须同网段 · Same LAN</text>
+<text x="1196" y="362" font-size="16.5" fill="#f8fafc" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">ESP32-S3 ADB 终端</text>
+<text x="1196" y="383" font-size="10.5" fill="#94a3b8" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">Board</text>
+<text x="1404" y="383" font-size="10.5" fill="#93c5fd" font-weight="400" text-anchor="end" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">IP: &lt;板IP&gt;</text>
+<text x="1196" y="404" font-size="12.5" fill="#cbd5e1" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">Web UI <tspan fill="#93c5fd" font-family="DejaVu Sans Mono, Consolas, monospace" font-weight="700">:80</tspan></text>
+<text x="1196" y="430" font-size="12.5" fill="#cbd5e1" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">健康 Health <tspan fill="#93c5fd" font-family="DejaVu Sans Mono, Consolas, monospace" font-weight="700">:8082</tspan></text>
+<text x="1196" y="456" font-size="12.5" fill="#cbd5e1" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">长请求/截图/安装 <tspan fill="#93c5fd" font-family="DejaVu Sans Mono, Consolas, monospace" font-weight="700">:8083</tspan></text>
+<text x="1196" y="502" font-size="12.5" fill="#cbd5e1" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">ADB Host <tspan fill="#5eead4" font-family="DejaVu Sans Mono, Consolas, monospace" font-weight="700">→ TCP 5555</tspan></text>
+<text x="1196" y="528" font-size="12.5" fill="#cbd5e1" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">局域网扫描 <tspan fill="#5eead4" font-family="DejaVu Sans Mono, Consolas, monospace" font-weight="700">:5555</tspan></text>
+<text x="1468" y="437" font-size="12" fill="#0e7490" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">ADB</text>
+<text x="1468" y="476" font-size="11" fill="#0e7490" font-weight="400" text-anchor="middle" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">TCP 5555</text>
+<text x="1626" y="364" font-size="17" fill="#14532d" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">Android 目标手机</text>
+<text x="1626" y="384" font-size="10.5" fill="#64748b" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">Target Phone</text>
+<text x="1626" y="416" font-size="14" fill="#15803d" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">Helper APK</text>
+<text x="1626" y="440" font-size="13" fill="#15803d" font-weight="700" text-anchor="middle" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">HTTP :8888</text>
+<text x="1626" y="482" font-size="13.5" fill="#166534" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">无线 ADB</text>
+<text x="1626" y="506" font-size="11" fill="#166534" font-weight="400" text-anchor="middle" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">ADB over TCP :5555</text>
+<text x="1626" y="546" font-size="11" fill="#64748b" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">可能弹窗 Prompt</text>
+<text x="1626" y="568" font-size="12.5" fill="#b45309" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">「允许 USB 调试？」</text>
+<text x="1626" y="590" font-size="10.5" fill="#b45309" font-weight="400" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">Allow USB debugging?</text>
+<text x="1118" y="692" font-size="15" fill="#0f1b2d" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">浏览器 / 其它设备</text>
+<text x="1118" y="714" font-size="11.5" fill="#64748b" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">Browser · 同一 LAN 的其它手机或 PC</text>
+<text x="1118" y="746" font-size="14" fill="#2563eb" font-weight="700" text-anchor="start" font-family="DejaVu Sans Mono, Consolas, Liberation Mono, monospace">http://&lt;板IP&gt;/</text>
+<text x="1118" y="772" font-size="11" fill="#334155" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">WebSocket / HTTP → :80 · :8082 · :8083</text>
+<text x="1160" y="620" font-size="10.5" fill="#0e7490" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">LAN 2.4G</text>
+<text x="1312" y="616" font-size="11" fill="#0e7490" font-weight="600" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">HTTP / WS</text>
+<text x="1456" y="670" font-size="13.5" fill="#92400e" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">首次开启无线 ADB</text>
+<text x="1456" y="698" font-size="11.5" fill="#78350f" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">1. 先用 USB 连接一次目标手机</text>
+<text x="1456" y="722" font-size="11.5" fill="#78350f" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">2. 运行 adb tcpip 5555</text>
+<text x="1456" y="744" font-size="11" fill="#92400e" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">   （或在板上菜单开启 5555）</text>
+<text x="1456" y="770" font-size="11.5" fill="#78350f" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">3. 拔线后连接 &lt;板IP&gt;:5555</text>
+<text x="1120" y="856" font-size="14" fill="#0f1b2d" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">无线链路要点 / Wireless Notes</text>
+<text x="1120" y="882" font-size="12" fill="#334155" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">① 板、目标手机、浏览器在同一 2.4GHz 局域网 / PC 热点</text>
+<text x="1120" y="906" font-size="12" fill="#334155" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">② 目标手机装 Helper APK（HTTP :8888）；板端推送 ADB key、探测 5555</text>
+<text x="1120" y="930" font-size="12" fill="#334155" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">③ 板端服务：Web UI :80 · 健康检查 :8082 · 长请求 / 截图 / 安装 :8083</text>
+<text x="1120" y="954" font-size="12" fill="#334155" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">④ 无线 ADB 走 TCP 5555；首次可用 USB 执行 adb tcpip 5555</text>
+<text x="1120" y="978" font-size="12" fill="#334155" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">⑤ 手机弹「允许 USB 调试？」→ 勾选允许；浏览器访问 http://&lt;板IP&gt;/</text>
+<text x="48" y="64" font-size="38" fill="#f8fafc" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">ESP32-S3 ADB 终端 · 接线与连接图</text>
+<text x="50" y="103" font-size="16" fill="#9fb3d1" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">Wiring &amp; Connection Diagram · Wired USB ADB · Wireless ADB · Web UI · Helper APK</text>
+<text x="1688" y="61" font-size="22" fill="#ffffff" font-weight="700" text-anchor="middle" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">v149</text>
+<text x="1748" y="104" font-size="14" fill="#9fb3d1" font-weight="400" text-anchor="end" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">ESP32-S3 · 16MB Flash · 8MB PSRAM</text>
+<text x="64" y="1061" font-size="20" fill="#0f1b2d" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">引脚连接表</text>
+<text x="1736" y="1060" font-size="11" fill="#94a3b8" font-weight="400" text-anchor="end" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif" letter-spacing="1.4">PIN &amp; CONNECTION TABLE</text>
+<text x="48" y="1611" font-size="13" fill="#0f1b2d" font-weight="700" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">图例 Legend</text>
+<text x="1110" y="1611" font-size="11.5" fill="#94a3b8" font-weight="400" text-anchor="start" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">实线 = 导线 · 虚线 = 无线 / 逻辑链路</text>
+<text x="1752" y="1611" font-size="11.5" fill="#94a3b8" font-weight="400" text-anchor="end" font-family="Noto Sans SC, Noto Sans CJK SC, Microsoft YaHei, PingFang SC, DejaVu Sans, Droid Sans Fallback, sans-serif">ESP32-S3 ADB Terminal · v149</text>
+</g>
+</svg>
