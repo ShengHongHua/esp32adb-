@@ -989,19 +989,17 @@ void app_main(void) {
                 if (adb_tcp_is_ready()) {
                     strncpy(s_tcp_last_ip, adb_tcp_get_current_ip(), sizeof(s_tcp_last_ip) - 1);
                     s_tcp_retry = 0;
-                    /* 掉网时 event bit 可能还保持“已连接”；定期用现有 ADB 连接做真实探测 */
+                    /* 掉网时 event bit 可能还保持“已连接”；用独立 TCP 5555 探测手机是否可达。
+                       不能用 shell 探测抢同一个 ADB 会话，否则会和 push/sync 交错把连接打坏。 */
                     uint32_t probe_now = (uint32_t)esp_log_timestamp();
-                    if ((uint32_t)(probe_now - s_last_adb_probe) >= 2000) {
+                    if ((uint32_t)(probe_now - s_last_adb_probe) >= 1500) {
                         s_last_adb_probe = probe_now;
-                        adb_host_lock();
-                        esp_err_t pe = adb_host_probe(800);
-                        adb_host_unlock();
-                        if (pe != ESP_OK) {
+                        int pr2 = tcp_port_probe3(adb_tcp_get_current_ip(), 5555, 800);
+                        if (pr2 != 2) {
                             s_adb_probe_fail++;
-                            ESP_LOGW(TAG, "ADB liveness probe failed %d/2", s_adb_probe_fail);
-                            if (s_adb_probe_fail < 2) { /* 一次超时不代表掉线，连续两次才退回扫描 */ }
-                            else {
-                                ESP_LOGW(TAG, "ADB liveness lost, return to scan");
+                            ESP_LOGW(TAG, "TCP 5555 probe failed %d/2", s_adb_probe_fail);
+                            if (s_adb_probe_fail >= 2) {
+                                ESP_LOGW(TAG, "ADB link lost, return to scan");
                                 s_adb_probe_fail = 0;
                                 adb_tcp_stop();
                                 s_bootstrap_mode = false;
