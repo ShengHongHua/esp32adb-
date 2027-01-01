@@ -1,16 +1,17 @@
 #include "ssd1306.h"
 #include "font_chinese.h"
-#include "driver/i2c.h"
+#include "driver/gpio.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <string.h>
 
 #define I2C_SCL_IO    1
 #define I2C_SDA_IO    2
-#define I2C_NUM       I2C_NUM_0
 #define SSD1306_ADDR  0x3C
 
 static uint8_t s_addr = 0x3C;
+static bool s_present = false;
 static uint8_t buffer[1024];
 /* 上一次真正写到屏幕的内容：静态画面每 50ms 重绘一次时不再重复走 I2C，
    避免旧 I2C 驱动在 WiFi 负载下 ISR 卡死触发中断看门狗（板子随机重启）。 */
@@ -57,28 +58,66 @@ static const ascii_glyph_t *lookup_ascii(char c) {
     return NULL;
 }
 
-static esp_err_t i2c_write_cmd(uint8_t cmd) {
-    i2c_cmd_handle_t h = i2c_cmd_link_create();
-    i2c_master_start(h); i2c_master_write_byte(h, (s_addr<<1)|I2C_MASTER_WRITE, true);
-    i2c_master_write_byte(h, 0x00, true); i2c_master_write_byte(h, cmd, true);
-    i2c_master_stop(h); esp_err_t ret = i2c_master_cmd_begin(I2C_NUM, h, 50 / portTICK_PERIOD_MS); i2c_cmd_link_delete(h); return ret;
-}
+/* 软件 I2C（bit-bang）驱动 OLED。
+   ESP-IDF 旧的硬件 I2C 驱动在 WiFi 负载下偶尔让 ISR 卡死，触发中断看门狗把板子重启，
+   重启期间 helper 会被自动卸载。OLED 只是写数据，直接模拟时序最稳，不再依赖 I2C 外设/中断。 */
+#define BB_DELAY_US 3
 
-static bool i2c_probe(uint8_t addr) {
-    i2c_cmd_handle_t h = i2c_cmd_link_create(); i2c_master_start(h);
-    i2c_master_write_byte(h, (addr<<1)|I2C_MASTER_WRITE, true);
-    i2c_master_stop(h); esp_err_t ret = i2c_master_cmd_begin(I2C_NUM, h, 50 / portTICK_PERIOD_MS); i2c_cmd_link_delete(h); return (ret == ESP_OK);
+static void bb_scl(int v) { gpio_set_level(I2C_SCL_IO, v); }
+static void bb_sda(int v) { gpio_set_level(I2C_SDA_IO, v); }
+
+static void bb_start(void) {
+    bb_sda(1); bb_scl(1); esp_rom_delay_us(BB_DELAY_US);
+    bb_sda(0); esp_rom_delay_us(BB_DELAY_US);
+    bb_scl(0); esp_rom_delay_us(BB_DELAY_US);
+}
+static void bb_stop(void) {
+    bb_sda(0); esp_rom_delay_us(BB_DELAY_US);
+    bb_scl(1); esp_rom_delay_us(BB_DELAY_US);
+    bb_sda(1); esp_rom_delay_us(BB_DELAY_US);
+}
+static bool bb_write_byte(uint8_t b) {
+    for (int i = 7; i >= 0; i--) {
+        bb_sda((b >> i) & 1); esp_rom_delay_us(BB_DELAY_US);
+        bb_scl(1); esp_rom_delay_us(BB_DELAY_US);
+        bb_scl(0); esp_rom_delay_us(BB_DELAY_US);
+    }
+    bb_sda(1); esp_rom_delay_us(BB_DELAY_US);       /* release SDA, read ACK */
+    bb_scl(1); esp_rom_delay_us(BB_DELAY_US);
+    bool ack = gpio_get_level(I2C_SDA_IO) == 0;
+    esp_rom_delay_us(BB_DELAY_US);
+    bb_scl(0); esp_rom_delay_us(BB_DELAY_US);
+    return ack;
+}
+static bool bb_probe(uint8_t addr) {
+    bb_start();
+    bool ack = bb_write_byte((addr << 1) | 0);
+    bb_stop();
+    return ack;
+}
+static void bb_write_cmd(uint8_t cmd) {
+    bb_start();
+    bb_write_byte((s_addr << 1) | 0);
+    bb_write_byte(0x00);
+    bb_write_byte(cmd);
+    bb_stop();
 }
 
 void ssd1306_init(void) {
-    i2c_config_t conf = {
-        .mode = I2C_MODE_MASTER, .sda_io_num = I2C_SDA_IO, .scl_io_num = I2C_SCL_IO,
-        .sda_pullup_en = GPIO_PULLUP_ENABLE, .scl_pullup_en = GPIO_PULLUP_ENABLE, .master.clk_speed = 100000,  /* 400kHz 在 WiFi 负载下让旧 I2C 驱动的 ISR 卡死并触发中断看门狗；先回到稳定的 100kHz */
+    gpio_config_t cfg = {
+        .pin_bit_mask = (1ULL << I2C_SCL_IO) | (1ULL << I2C_SDA_IO),
+        .mode = GPIO_MODE_INPUT_OUTPUT_OD,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
     };
-    i2c_param_config(I2C_NUM, &conf); i2c_driver_install(I2C_NUM, conf.mode, 0, 0, 0);
-    if (i2c_probe(0x3C)) s_addr = 0x3C; else if (i2c_probe(0x3D)) s_addr = 0x3D; else return;
+    gpio_config(&cfg);
+    bb_sda(1); bb_scl(1);
+    if (bb_probe(0x3C)) { s_addr = 0x3C; s_present = true; }
+    else if (bb_probe(0x3D)) { s_addr = 0x3D; s_present = true; }
+    else { s_present = false; return; }
     uint8_t cmds[] = {0xAE,0x20,0x00,0xB0,0xC8,0x00,0x10,0x40,0x81,0xFF,0xA1,0xA6,0xA8,0x3F,0xA4,0xD3,0x00,0xD5,0x80,0xD9,0xF1,0xDA,0x12,0xDB,0x40,0x8D,0x14,0xAF};
-    for (int i = 0; i < sizeof(cmds); i++) i2c_write_cmd(cmds[i]);
+    for (int i = 0; i < sizeof(cmds); i++) bb_write_cmd(cmds[i]);
     memset(buffer, 0, sizeof(buffer));
     memset(sent_buffer, 0, sizeof(sent_buffer));
 }
@@ -195,16 +234,21 @@ void ssd1306_draw_str_big_ascii(uint8_t x, uint8_t y, const char *str, uint8_t s
 }
 
 void ssd1306_update(void) {
+    if (!s_present) return;
     if (memcmp(buffer, sent_buffer, sizeof(buffer)) == 0) return;
     for (int i = 0; i < 8; i++) {
-        i2c_cmd_handle_t h = i2c_cmd_link_create(); i2c_master_start(h);
-        i2c_master_write_byte(h, (s_addr<<1)|I2C_MASTER_WRITE, true); i2c_master_write_byte(h, 0x00, true);
-        i2c_master_write_byte(h, 0xB0+i, true); i2c_master_write_byte(h, 0x00, true); i2c_master_write_byte(h, 0x10, true);
-        i2c_master_stop(h); i2c_master_cmd_begin(I2C_NUM, h, 50 / portTICK_PERIOD_MS); i2c_cmd_link_delete(h);
-        h = i2c_cmd_link_create(); i2c_master_start(h);
-        i2c_master_write_byte(h, (s_addr<<1)|I2C_MASTER_WRITE, true); i2c_master_write_byte(h, 0x40, true);
-        i2c_master_write(h, &buffer[i*128], 128, true); i2c_master_stop(h);
-        i2c_master_cmd_begin(I2C_NUM, h, 50 / portTICK_PERIOD_MS); i2c_cmd_link_delete(h);
+        bb_start();
+        bb_write_byte((s_addr << 1) | 0);
+        bb_write_byte(0x00);
+        bb_write_byte(0xB0 + i);
+        bb_write_byte(0x00);
+        bb_write_byte(0x10);
+        bb_stop();
+        bb_start();
+        bb_write_byte((s_addr << 1) | 0);
+        bb_write_byte(0x40);
+        for (int j = 0; j < 128; j++) bb_write_byte(buffer[i * 128 + j]);
+        bb_stop();
     }
     memcpy(sent_buffer, buffer, sizeof(buffer));
 }
