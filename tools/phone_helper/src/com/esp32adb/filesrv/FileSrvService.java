@@ -47,7 +47,7 @@ import java.util.Locale;
 public class FileSrvService extends Service {
     private static final String TAG = "esp32adbfs";
     private static final int PORT = 8888;
-    private static final long HEARTBEAT_TIMEOUT_MS = 900000L;
+    private static final long HEARTBEAT_TIMEOUT_MS = 300000L;
     private static final long PREV_KEY_GRACE_MS = 60000L;
     private static final String CHANNEL_ID = "adb_files";
     private static final String KEY_FILE = "board_adb.key";
@@ -69,6 +69,7 @@ public class FileSrvService extends Service {
     private final AtomicInteger activeRequests = new AtomicInteger();
     private volatile Uri debugLogUri = null;
     private volatile boolean debugExportWarned = false;
+    private volatile long lastBoardPollLog = 0;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -83,7 +84,7 @@ public class FileSrvService extends Service {
         startForeground(1, buildNotification());
         running = true;
         new Thread(this::acceptLoop, "fs-accept").start();
-        /* 不启动心跳自卸载线程：helper 在无线 ADB 调试会话期间保持运行，由板子退出无线调试时卸载 */
+        new Thread(this::watchdogLoop, "fs-watchdog").start();
         new Thread(this::hbLoop, "fs-hb").start();
         new Thread(this::boardLoop, "fs-board").start();
         try {
@@ -287,8 +288,13 @@ public class FileSrvService extends Service {
                                 if (k.length() >= 8) { updateToken(k); lastBoard = System.currentTimeMillis(); }
                             }
                         }
+                        long now = System.currentTimeMillis();
+                        if (now - lastBoardPollLog >= 60000) { lastBoardPollLog = now; flog("board poll ok ip=" + ip); }
                     }
-                } catch (Throwable ignored) {}
+                } catch (Throwable t) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastBoardPollLog >= 60000) { lastBoardPollLog = now; flog("board poll failed ip=" + ip + ": " + t); }
+                }
                 finally { if (c != null) c.disconnect(); }
             }
             try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
