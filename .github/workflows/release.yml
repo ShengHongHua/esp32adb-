@@ -12,14 +12,19 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Download tagged source tarball
+        run: |
+          mkdir -p /tmp/rel-src
+          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${GITHUB_REF_NAME}.tar.gz" -o /tmp/rel-src.tar.gz
+          tar -xzf /tmp/rel-src.tar.gz -C /tmp/rel-src --strip-components=1
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cd /tmp/rel-src
           gh release create "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
             --title "ESP32-ADB ${GITHUB_REF_NAME}" \
             --notes-file docs/RELEASE_v149.md \
             release/firmware/adb_remote_v2-v149-merged.bin \
