@@ -819,7 +819,7 @@ static esp_err_t api_helper_key_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-#define HELPER_VERSION "adbfs-14"
+#define HELPER_VERSION "adbfs-15"
 
 static void get_phone_lan_ip(char *out, size_t n) {
     adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", out, n);
@@ -912,7 +912,7 @@ void phone_srv_auto_deploy(void) {
 /* /api/phone_srv/start: 按需确保 helper 就绪（文件管理器/安装 APK 入口）；force=1 时强制重启守护进程 */
 static esp_err_t api_phone_srv_start_handler(httpd_req_t *req) {
     char q[64] = {0}, fv[8] = {0};
-    bool force = false;
+    bool force = true; /* 默认强制重启守护进程，避免旧/卡死的 daemon 让 helper 操作超时 */
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
         if (httpd_query_key_value(q, "force", fv, sizeof(fv)) == ESP_OK) force = atoi(fv) != 0;
     }

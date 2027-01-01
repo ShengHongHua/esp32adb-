@@ -47,7 +47,7 @@ import java.util.Locale;
 public class FileSrvService extends Service {
     private static final String TAG = "esp32adbfs";
     private static final int PORT = 8888;
-    private static final long HEARTBEAT_TIMEOUT_MS = 300000L;
+    private static final long HEARTBEAT_TIMEOUT_MS = 900000L;
     private static final long PREV_KEY_GRACE_MS = 60000L;
     private static final String CHANNEL_ID = "adb_files";
     private static final String KEY_FILE = "board_adb.key";
@@ -246,11 +246,14 @@ public class FileSrvService extends Service {
     }
 
     /** Prefer the shell daemon; if it is dead, ask the board to restart it. Never use blocking local ADB here. */
+    private boolean ensureDaemon() {
+        if (daemonHealthy()) return true;
+        requestBoardDaemon();
+        return daemonHealthy();
+    }
+
     private String sh(String script, long timeoutMs) throws Exception {
-        if (!daemonHealthy()) {
-            requestBoardDaemon();
-            if (!daemonHealthy()) throw new IOException("shell daemon unavailable");
-        }
+        if (!ensureDaemon()) throw new IOException("shell daemon unavailable");
         return daemonExec(script, timeoutMs);
     }
 
@@ -551,6 +554,7 @@ public class FileSrvService extends Service {
                 + "pm install -r " + AdbLocal.quote(target) + " 2>&1; rc=$?; rm -f " + AdbLocal.quote(target) + " " + AdbLocal.quote(apk.getAbsolutePath()) + "; "
                 + "echo done > " + AdbLocal.quote(stageF.getAbsolutePath()) + "; chmod 644 " + AdbLocal.quote(stageF.getAbsolutePath()) + " 2>/dev/null; echo INSTALL_RC=$rc";
         try {
+            if (!ensureDaemon()) throw new IOException("shell daemon unavailable");
             daemonExec("BG " + script, 20000);
         } catch (Throwable t) {
             flog("install start failed: " + t);
