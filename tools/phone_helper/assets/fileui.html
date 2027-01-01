@@ -119,6 +119,7 @@ footer{margin-top:14px;color:var(--muted);font-size:11px;display:flex;justify-co
     <div class="top-actions">
       <button id="btnRefresh" class="btn ghost"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg>刷新</button>
       <button id="btnUpload" class="btn primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L8 8m4-4l4 4M4 20h16"/></svg>上传</button>
+      <button id="btnInstallApk" class="btn">安装 APK</button>
     </div>
   </header>
 
@@ -164,6 +165,7 @@ footer{margin-top:14px;color:var(--muted);font-size:11px;display:flex;justify-co
 
 <div id="toast" class="toast"></div>
 <input id="fileInput" type="file" class="hidden">
+<input id="apkInstallInput" type="file" accept=".apk,application/vnd.android.package-archive" class="hidden">
 
 <script>
 const $ = id => document.getElementById(id);
@@ -337,6 +339,22 @@ function uploadFiles(){
   };
   next();
 }
+function installApkFile(){
+  const f=$('apkInstallInput').files[0]; $('apkInstallInput').value=''; if(!f) return;
+  let name=f.name.replace(/[^a-zA-Z0-9._-]/g,'_');
+  showProgress('上传 APK', 0, false);
+  uploadXhr('/upload?name='+encodeURIComponent(name), f, (loaded,total)=>{
+    if(total && loaded>=total){ showProgress('上传完成，板子安装中...', null, true); return; }
+    showProgress('上传 APK · '+name, total?loaded/total*100:0, false);
+  }).then(d=>{
+    if(!d || !d.ok) throw new Error((d&&d.msg)||'上传失败');
+    showProgress('开发板安装中...', null, true);
+    return fetch('/board_install?name='+encodeURIComponent(name)+'&k='+encodeURIComponent(KEY),{cache:'no-store'}).then(r=>r.json());
+  }).then(d=>{
+    if(!d || !d.ok) throw new Error((d&&d.msg)||'安装失败');
+    hideProgress(); toast('安装完成','ok'); load(dir);
+  }).catch(e=>{ hideProgress(); toast('安装失败: '+e.message,'err'); load(dir); });
+}
 /* events */
 $('btnRefresh').onclick = ()=>load(dir);
 $('btnRefresh2').onclick = ()=>load(dir);
@@ -345,6 +363,8 @@ $('btnGo').onclick = ()=>load($('pathInput').value);
 $('pathInput').onkeydown = e => { if(e.key==='Enter') load($('pathInput').value); };
 $('btnUpload').onclick = ()=>{ $('fileInput').multiple=true; $('fileInput').click(); };
 $('fileInput').onchange = uploadFiles;
+$('btnInstallApk').onclick = ()=>{ $('apkInstallInput').value=''; $('apkInstallInput').click(); };
+$('apkInstallInput').onchange = installApkFile;
 $('btnHidden').onclick = ()=>{ showHidden = !showHidden; $('btnHidden').classList.toggle('on', showHidden); if(loadedDir===dir) render(currentEntries); else load(dir); };
 $('mvCancel').onclick = closeMove;
 $('mvOk').onclick = doMove;
@@ -352,7 +372,7 @@ $('mvTo').onkeydown = e => { if(e.key==='Enter') doMove(); };
 document.querySelectorAll('.modal').forEach(m=>m.addEventListener('click',e=>{ if(e.target===m){ if(m.id==='moveModal') closeMove(); }}));
 
 if(!ESP) setStatus('未绑定开发板，密钥不会自动刷新','');
-pollKey().then(()=>load(dir));
+pollKey().then(()=>{ load(dir); if(qs.get('install')==='1') toast('请点右上角“安装 APK”选择安装包','ok'); });
 setInterval(pollKey, 5000);
 </script>
 </body>

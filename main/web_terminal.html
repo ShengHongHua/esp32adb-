@@ -313,31 +313,13 @@ function uploadApkXhr(url,file){
 }
 function progReset(){ fetch('/api/phone_srv/progress?stage=idle&percent=0&done=0&total=0&elapsed=0&ok=0',{method:'POST'}).catch(function(){}); }
 function doInstallPick(){
-  var f=document.getElementById('apkInput'); f.value=''; f.click();
-  f.onchange=function(){
-    var file=f.files[0]; if(!file) return;
-    var name=file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
-    function stop(){ if(progTimer){clearInterval(progTimer);progTimer=null;} var e=document.getElementById('prog'); if(e)e.style.display='none'; try{f.value='';}catch(_){} }
-    addLine('[安装] 准备手机端服务...'); progReset(); progStart();
-    fetch('/api/phone_srv/start').then(function(r){return r.json();}).then(function(d){
-      if(!d.ok) throw new Error(d.msg||'server start failed');
-      return fetch('http://'+location.hostname+':8082/health',{cache:'no-store'}).then(function(r){return r.json();}).catch(function(){return null;}).then(function(h){
-        if(h && h.adb_ok && h.phone_ip && h.client_ip===h.phone_ip && h.key){
-          addLine('[安装] 本机直传 '+h.phone_ip+':8888 ...');
-          return uploadApkXhr('http://127.0.0.1:8888/upload?name='+encodeURIComponent(name)+'&k='+encodeURIComponent(h.key), file)
-            .catch(function(){ addLine('[安装] 本机直传不可用，改用开发板中转...'); return uploadApkXhr(longBase()+'/api/phone_srv/upload?name='+encodeURIComponent(name), file); });
-        }
-        addLine('[安装] 上传到手机文件服务...');
-        return uploadApkXhr(longBase()+'/api/phone_srv/upload?name='+encodeURIComponent(name), file);
-      });
-    }).then(function(r){
-      if(r.status<200||r.status>=300) throw new Error('upload HTTP '+r.status);
-      if(!r.d||!r.d.ok) throw new Error((r.d&&r.d.msg)||'upload failed');
-      addLine('[安装] 上传完成 '+Math.round(file.size/1024)+'KB，通知开发板安装...'); stop();
-      return fetch(longBase()+'/api/phone_srv/install?name='+encodeURIComponent(name),{cache:'no-store'}).then(function(r){ return r.json(); });
-    }).then(function(res){ if(!res.ok) throw new Error(res.msg||'install failed'); addLine('[安装] 开发板安装完成'); })
-    .catch(function(e){ addLine('[安装] 失败: '+e.message); stop(); });
-  };
+  addLine('[安装] 打开手机文件服务...');
+  fetch('http://'+location.hostname+':8082/health',{cache:'no-store'}).then(function(r){return r.json();}).then(function(h){
+    if(!h || !h.adb_ok || !h.phone_ip || !h.key) throw new Error('手机端服务未就绪');
+    var base=(h.client_ip===h.phone_ip) ? 'http://127.0.0.1:8888' : ('http://'+h.phone_ip+':8888');
+    window.open(base+'/?install=1&k='+encodeURIComponent(h.key)+'&esp='+encodeURIComponent(location.hostname),'_blank');
+    addLine('[安装] 请在手机端文件管理页点“安装 APK”选择安装包');
+  }).catch(function(e){ addLine('[安装] 失败: '+e.message); });
 }
 var volTimer=null;
 function loadVolume(){

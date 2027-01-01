@@ -681,6 +681,28 @@ public class FileSrvService extends Service {
                 String h = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                 out.write(h.getBytes("ISO-8859-1")); out.flush(); return;
             }
+            if (path.equals("/board_install")) {
+                String name = sanitize(queryParam(query, "name"));
+                if (name.isEmpty()) { respondJson(out, "400 Bad Request", "{\"ok\":false,\"msg\":\"missing name\"}"); return; }
+                String ip = boardIp;
+                if (ip == null || ip.isEmpty()) { respondJson(out, "503 Service Unavailable", "{\"ok\":false,\"msg\":\"board ip unknown\"}"); return; }
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL("http://" + ip + ":8083/api/phone_srv/install?name=" + urlEnc(name)).openConnection();
+                    c.setConnectTimeout(2000); c.setReadTimeout(120000); c.setRequestMethod("GET");
+                    int st = c.getResponseCode();
+                    InputStream is = st >= 400 ? c.getErrorStream() : c.getInputStream();
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    if (is != null) { byte[] b = new byte[512]; int n; while ((n = is.read(b)) > 0) bos.write(b, 0, n); is.close(); }
+                    String body = bos.toString("UTF-8");
+                    flog("board install " + name + " http=" + st + " body=" + body);
+                    respondJson(out, st == 200 ? "200 OK" : "500 Internal Server Error", body.length() > 0 ? body : "{\"ok\":false}");
+                } catch (Throwable t) {
+                    flog("board install " + name + " failed: " + t);
+                    respondJson(out, "500 Internal Server Error", "{\"ok\":false,\"msg\":\"" + esc(String.valueOf(t.getMessage())) + "\"}");
+                } finally { if (c != null) c.disconnect(); }
+                return;
+            }
             if (path.equals("/key")) { respondJson(out, "200 OK", "{\"ok\":true,\"key\":\"" + esc(curKey == null ? "" : curKey) + "\"}"); return; }
             if (path.equals("/ping")) {
                 String bid = queryParam(query, "board");
