@@ -263,9 +263,39 @@ static void screenrecord_discard_cb(const uint8_t *data, size_t len, void *ctx) 
     (void)data; (void)len; (void)ctx; /* screenrecord无stdout输出，丢弃即可 */
 }
 
-static void send_screenrecord_unsupported(httpd_req_t *req) {
+static void send_screenrec_error(httpd_req_t *req, const char *title, const char *detail, const char *hint) {
+    static char page[4096];
+    snprintf(page, sizeof(page),
+        "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<meta name='theme-color' content='#0b0b0c'><title>%s</title><style>"
+        "*{box-sizing:border-box}html,body{height:100%%}"
+        "body{margin:0;background:radial-gradient(900px 500px at 50%% -10%%,rgba(248,113,113,.12),transparent 60%%),#0b0b0c;color:#e5e5e5;"
+        "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;display:flex;align-items:center;justify-content:center;padding:22px}"
+        ".card{width:100%%;max-width:560px;background:rgba(17,17,18,.92);border:1px solid #232325;border-radius:20px;padding:28px 24px;box-shadow:0 24px 70px rgba(0,0,0,.45)}"
+        ".icon{width:46px;height:46px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:rgba(248,113,113,.1);color:#f87171;margin-bottom:16px}"
+        ".icon svg{width:25px;height:25px}"
+        "h1{font-size:19px;margin:0 0 10px;letter-spacing:.01em}"
+        "p{font-size:13px;line-height:1.8;color:#a1a1aa;margin:0 0 10px}"
+        "code{background:#0a0a0b;border:1px solid #232325;border-radius:6px;padding:1px 6px;color:#fca5a5;font-size:12px}"
+        ".hint{color:#71717a;font-size:12px;border-top:1px solid #1f1f21;margin-top:18px;padding-top:14px}"
+        ".actions{display:flex;gap:9px;margin-top:20px;flex-wrap:wrap}"
+        "button,a{font:inherit;font-size:12px;border-radius:10px;padding:9px 13px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px}"
+        "button{border:1px solid #2a2a2d;background:#151517;color:#d4d4d8}"
+        "a{background:linear-gradient(135deg,#7dd3fc,#818cf8);color:#07111f;border:0;font-weight:700}"
+        "</style></head><body><div class='card'><div class='icon'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>"
+        "<path d='M12 9v4m0 4h.01'/><path d='M10.3 3.9L2.1 18a2 2 0 0 0 1.7 3h16.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z'/></svg></div>"
+        "<h1>%s</h1><p>%s</p><p class='hint'>%s</p><div class='actions'><button onclick='window.close()'>关闭页面</button><a href='/'>返回终端</a></div></div></body></html>",
+        title, title, detail, hint);
     httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_sendstr(req, "<html><body style='background:#000;color:#ff5555;font-size:16px;padding:40px;font-family:sans-serif;'><h2>&#x274C; 此设备不支持录屏</h2><p>手机系统里没有 screenrecord 命令（部分定制ROM或低版本Android移除了它）。</p><p style='color:#ffff55;'>可装第三方录屏App替代。</p></body></html>");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_sendstr(req, page);
+}
+
+static void send_screenrecord_unsupported(httpd_req_t *req) {
+    send_screenrec_error(req, "录屏不可用",
+        "这台手机的系统里没有 <code>screenrecord</code> 命令，通常是定制 ROM 把它移除了。",
+        "可以换一台带 screenrecord 的调试设备，或在手机上安装第三方录屏 App。");
 }
 
 static esp_err_t api_screenrecord_handler(httpd_req_t *req) {
@@ -312,8 +342,8 @@ static esp_err_t api_screenrecord_handler(httpd_req_t *req) {
     adb_host_exec_cmd_stream_to(cmd, screenrecord_discard_cb, NULL, (sec + 45) * 1000);
     if (adb_sync_pull_open("/sdcard/esp32_rec.mp4") != ESP_OK) {
         adb_host_unlock();
-        httpd_resp_send_500(req);
-        return ESP_FAIL;
+        send_screenrec_error(req, "录屏失败", "录像文件没有成功生成。", "可以回到终端重新开始，或换一台有 screenrecord 的设备。");
+        return ESP_OK;
     }
     httpd_resp_set_type(req, "video/mp4");
     httpd_resp_set_hdr(req, "Content-Disposition", "inline; filename=\"screenrecord.mp4\"");
@@ -339,7 +369,7 @@ static esp_err_t api_screenrecord_part_handler(httpd_req_t *req) {
     }
     int n = (total + 179) / 180;
     if (total < 1 || total > 86400 || idx < 1 || idx > n) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad record request");
+        send_screenrec_error(req, "录屏请求无效", "这个录屏请求的参数不正确。", "请返回终端重新设置时长后再试。");
         return ESP_OK;
     }
     int chunk = total - (idx - 1) * 180;
@@ -351,7 +381,7 @@ static esp_err_t api_screenrecord_part_handler(httpd_req_t *req) {
     adb_host_exec_cmd_stream_to(cmd, screenrecord_discard_cb, NULL, (chunk + 45) * 1000);
     if (adb_sync_pull_open(path) != ESP_OK) {
         adb_host_unlock();
-        httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "record segment failed");
+        send_screenrec_error(req, "录屏失败", "这一段录像没有成功写入，可能是手机存储空间不足或系统中断了录制。", "可以回到终端重新开始，或换一台有 screenrecord 的设备。");
         return ESP_OK;
     }
     httpd_resp_set_type(req, "video/mp4");
