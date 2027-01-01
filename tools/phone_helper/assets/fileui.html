@@ -259,9 +259,14 @@ function render(entries){
   });
 }
 function download(p){
-  const a=document.createElement('a'); a.href='/download?path='+encodeURIComponent(p)+'&k='+encodeURIComponent(KEY); a.download='';
-  document.body.appendChild(a); a.click(); setTimeout(()=>a.remove(),800);
+  /* 用隐藏 iframe 触发下载，避免主页面被导航到 /download；返回目录时不会再丢状态 */
+  const f=document.createElement('iframe');
+  f.style.display='none';
+  f.src='/download?path='+encodeURIComponent(p)+'&k='+encodeURIComponent(KEY);
+  document.body.appendChild(f);
+  setTimeout(()=>f.remove(),60000);
 }
+window.addEventListener('pageshow',function(e){ if(e.persisted) load(dir||'/sdcard'); });
 function upDir(){ if(dir==='/'||!dir) return; const i=dir.lastIndexOf('/'); load(i<=0?'/':dir.substring(0,i)); }
 function openMove(p){
   moveSrc=p; $('mvFrom').value=p; $('mvTo').value=''; $('moveModal').classList.remove('hidden'); $('mvTo').focus();
