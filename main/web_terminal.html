@@ -321,8 +321,18 @@ function doInstallPick(){
     addLine('[安装] 准备手机端服务...'); progReset(); progStart();
     fetch('/api/phone_srv/start').then(function(r){return r.json();}).then(function(d){
       if(!d.ok) throw new Error(d.msg||'server start failed');
-      addLine('[安装] 上传到手机文件服务...');
-      return uploadApkXhr(longBase()+'/api/phone_srv/upload?name='+encodeURIComponent(name), file);
+      return fetch('http://'+location.hostname+':8082/health',{cache:'no-store'}).then(function(r){return r.json();}).catch(function(){return null;}).then(function(h){
+        if(h && h.adb_ok && h.phone_ip && h.client_ip===h.phone_ip && h.key){
+          addLine('[安装] 本机直传 '+h.phone_ip+':8888 ...');
+          var probe=new Promise(function(resolve,reject){ var done=false; var tm=setTimeout(function(){ if(!done){done=true;reject(new Error('probe timeout'));} },2500);
+            fetch('http://127.0.0.1:8888/status',{cache:'no-store'}).then(function(r){return r.json();}).then(function(){ if(!done){done=true;clearTimeout(tm);resolve();} }).catch(function(e){ if(!done){done=true;clearTimeout(tm);reject(e);} });
+          });
+          return probe.then(function(){ return uploadApkXhr('http://127.0.0.1:8888/upload?name='+encodeURIComponent(name)+'&k='+encodeURIComponent(h.key), file); })
+            .catch(function(){ addLine('[安装] 本机直传不可用，改用开发板中转...'); return uploadApkXhr(longBase()+'/api/phone_srv/upload?name='+encodeURIComponent(name), file); });
+        }
+        addLine('[安装] 上传到手机文件服务...');
+        return uploadApkXhr(longBase()+'/api/phone_srv/upload?name='+encodeURIComponent(name), file);
+      });
     }).then(function(r){
       if(r.status<200||r.status>=300) throw new Error('upload HTTP '+r.status);
       if(!r.d||!r.d.ok) throw new Error((r.d&&r.d.msg)||'upload failed');

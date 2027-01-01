@@ -43,8 +43,10 @@ static void health_task(void *arg) {
                 int adb = adb_tcp_is_ready() ? 1 : 0;
                 const char *pip = adb ? adb_tcp_get_current_ip() : "";
                 if (!pip) pip = "";
-                snprintf(body, sizeof(body), "{\"ok\":true,\"board\":true,\"adb_ok\":%s,\"phone_ip\":\"%s\",\"key\":\"%s\",\"uptime\":%u}",
-                         adb ? "true" : "false", pip, phone_helper_current_key(), (unsigned)(esp_log_timestamp() / 1000));
+                char cip[20] = {0};
+                inet_ntoa_r(peer.sin_addr, cip, sizeof(cip));
+                snprintf(body, sizeof(body), "{\"ok\":true,\"board\":true,\"adb_ok\":%s,\"phone_ip\":\"%s\",\"client_ip\":\"%s\",\"key\":\"%s\",\"uptime\":%u}",
+                         adb ? "true" : "false", pip, cip, phone_helper_current_key(), (unsigned)(esp_log_timestamp() / 1000));
                 char hdr[256];
                 int hl = snprintf(hdr, sizeof(hdr),
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
