@@ -177,6 +177,7 @@ let moveSrc = '';
 let showHidden = false;
 let currentEntries = [];
 let loadedDir = '';
+const dirCache = {};
 
 const IC = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -230,18 +231,22 @@ function load(p){
   updatePath(p);
   const seq = ++loadSeq;
   const list = $('list');
-  list.innerHTML = '<div class="empty"><div class="loader"></div><span>正在读取目录...</span></div>';
-  const timer = setTimeout(()=>{ if(seq===loadSeq) list.innerHTML = '<div class="empty">'+ico('empty')+'<span>读取目录超时，请重试</span></div>'; }, 12000);
+  const cached = dirCache[p];
+  if (cached) { currentEntries = cached; loadedDir = p; render(cached); }
+  else list.innerHTML = '<div class="empty"><div class="loader"></div><span>正在读取目录...</span></div>';
+  const timer = setTimeout(()=>{ if(seq===loadSeq && !cached) list.innerHTML = '<div class="empty">'+ico('empty')+'<span>读取目录超时</span><button onclick="load(dir,{force:true})" style="margin-left:10px">重试</button></div>'; }, 15000);
   api('/ls?path='+encodeURIComponent(p), {cache:'no-store'}).then(r=>r.json()).then(d=>{
     if(seq !== loadSeq) return;
     clearTimeout(timer);
     if(!d.ok) throw new Error(d.msg || '读取失败');
     currentEntries = d.entries || [];
     loadedDir = p;
+    dirCache[p] = currentEntries;
     render(currentEntries);
   }).catch(e=>{
     if(seq !== loadSeq) return;
     clearTimeout(timer);
+    if(cached) return;
     list.innerHTML = '<div class="empty">'+ico('empty')+'<span>'+String(e.message||e)+'</span></div>';
   });
 }

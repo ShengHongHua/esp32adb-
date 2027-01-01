@@ -820,7 +820,7 @@ static esp_err_t api_helper_key_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-#define HELPER_VERSION "adbfs-26"
+#define HELPER_VERSION "adbfs-27"
 
 static void get_phone_lan_ip(char *out, size_t n) {
     adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", out, n);
@@ -904,11 +904,12 @@ static esp_err_t api_phone_install_handler(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
     char cmd[1024], out[2048] = {0};
     snprintf(cmd, sizeof(cmd),
-             "mkdir -p /data/local/tmp/adb_srv; cp -f '%s/%s' /data/local/tmp/adb_srv/install.apk; "
-             "pm install -r -i com.esp32adb.filesrv /data/local/tmp/adb_srv/install.apk 2>&1; rc=$?; "
-             "rm -f /data/local/tmp/adb_srv/install.apk; if [ $rc -eq 0 ]; then rm -f '%s/%s'; fi; "
+             "mkdir -p /data/local/tmp/adb_srv; apk=/data/local/tmp/adb_srv/%s; "
+             "if [ ! -f \"$apk\" ]; then cp -f '%s/%s' \"$apk\"; fi; "
+             "pm install -r -i com.esp32adb.filesrv \"$apk\" 2>&1; rc=$?; "
+             "rm -f \"$apk\"; if [ $rc -eq 0 ]; then rm -f '%s/%s'; fi; "
              "echo; echo __RC=$rc",
-             PHONE_HELPER_DIR, name, PHONE_HELPER_DIR, name);
+             name, PHONE_HELPER_DIR, name, PHONE_HELPER_DIR, name);
     adb_host_lock();
     esp_err_t rc = adb_host_exec_cmd_capture(cmd, out, sizeof(out));
     adb_host_unlock();
@@ -930,46 +931,28 @@ static esp_err_t api_phone_proxy_upload_handler(httpd_req_t *req) {
     }
     httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     httpd_resp_set_type(req, "application/json");
-    char ip[64] = {0};
-    if (s_phone_ip[0]) snprintf(ip, sizeof(ip), "%s", s_phone_ip);
-    else { const char *p = adb_tcp_get_current_ip(); if (p) snprintf(ip, sizeof(ip), "%s", p); }
-    if (!ip[0] || req->content_len <= 0) { httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"phone not ready\"}"); return ESP_OK; }
-    int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
-    bool ok = false;
-    if (fd >= 0) {
-        struct timeval tv = { .tv_sec = 20, .tv_usec = 0 };
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        struct sockaddr_in sa; memset(&sa, 0, sizeof(sa)); sa.sin_family = AF_INET; sa.sin_port = htons(8888);
-        if (inet_aton(ip, &sa.sin_addr) != 0 && connect(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0) {
-            char hdr[384];
-            int hl = snprintf(hdr, sizeof(hdr),
-                "POST /upload?name=%s&k=%s HTTP/1.1\r\nHost: %s:8888\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
-                name, phone_helper_current_key(), ip, req->content_len);
-            if (send(fd, hdr, hl, 0) == hl) {
-                char buf[4096]; int remain = req->content_len;
-                while (remain > 0) {
-                    int want = remain > (int)sizeof(buf) ? (int)sizeof(buf) : remain;
-                    int r = httpd_req_recv(req, buf, want);
-                    if (r <= 0) { if (r == HTTPD_SOCK_ERR_TIMEOUT) continue; break; }
-                    int off = 0;
-                    while (off < r) { int w = send(fd, buf + off, r - off, 0); if (w <= 0) break; off += w; }
-                    if (off < r) break;
-                    remain -= r;
-                }
-                if (remain == 0) {
-                    char rb[512] = {0}; int rn = recv(fd, rb, sizeof(rb) - 1, 0);
-                    if (rn > 0) rb[rn] = 0;
-                    ok = (strstr(rb, "200 OK") != NULL && strstr(rb, "\"ok\":true") != NULL);
-                    ESP_LOGI(TAG, "proxy upload %s resp='%s'", name, rb);
-                }
-            }
-        } else {
-            ESP_LOGW(TAG, "proxy upload connect %s:8888 failed", ip);
+    if (req->content_len <= 0) { httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"empty upload\"}"); return ESP_OK; }
+    char path[192]; snprintf(path, sizeof(path), "/data/local/tmp/adb_srv/%s", name);
+    char tmp[64] = {0}; bool ok = false;
+    /* 浏览器到板子同源上传；板子用 ADB sync 推手机。iPhone/热点场景板子到手机 HTTP 常不通，但 ADB 一定通。 */
+    adb_host_lock();
+    adb_host_exec_cmd_capture("mkdir -p /data/local/tmp/adb_srv", tmp, sizeof(tmp));
+    if (adb_sync_push_open(path) == ESP_OK) {
+        char buf[4096]; int remain = req->content_len; bool fail = false;
+        while (remain > 0) {
+            int want = remain > (int)sizeof(buf) ? (int)sizeof(buf) : remain;
+            int r = httpd_req_recv(req, buf, want);
+            if (r <= 0) { if (r == HTTPD_SOCK_ERR_TIMEOUT) continue; fail = true; break; }
+            if (adb_sync_push_write((const uint8_t *)buf, (size_t)r) != ESP_OK) { fail = true; break; }
+            remain -= r;
         }
-        close(fd);
+        esp_err_t pc = fail ? ESP_FAIL : adb_sync_push_close();
+        if (pc != ESP_OK) fail = true;
+        ok = !fail && remain == 0;
     }
-    httpd_resp_sendstr(req, ok ? "{\"ok\":true}" : "{\"ok\":false,\"msg\":\"proxy upload failed\"}");
+    adb_host_unlock();
+    ESP_LOGI(TAG, "adb push upload %s -> %s ok=%d", name, path, (int)ok);
+    httpd_resp_sendstr(req, ok ? "{\"ok\":true}" : "{\"ok\":false,\"msg\":\"adb push upload failed\"}");
     return ESP_OK;
 }
 
