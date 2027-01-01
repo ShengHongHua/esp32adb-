@@ -347,9 +347,9 @@ static void boot_draw_text(int clip_x) {
     }
 }
 
-/* 吃豆人：半径 8 的圆，右侧开口角度随帧开合。 */
+/* 吃豆人：半径 10 的圆（20px），右侧开口角度随帧开合。 */
 static void boot_draw_pacman(int cx, int cy, int open) {
-    const int r = 8;
+    const int r = 10;
     float slope = open ? 0.62f : 0.18f;
     for (int y = cy - r; y <= cy + r; y++) {
         for (int x = cx - r; x <= cx + r; x++) {
@@ -372,9 +372,9 @@ void ssd1306_boot_animation(void) {
     if (!s_present) return;
     for (int x = -10; x <= 122; x += 6) {
         ssd1306_clear();
-        boot_draw_text(x + 8);
+        boot_draw_text(x + 10);
         boot_draw_pacman(x, 31, ((x + 10) / 6) & 1);
-        ssd1306_update_pages(2, 4);
+        ssd1306_update_pages(2, 5);
         vTaskDelay(pdMS_TO_TICKS(30));
     }
 }
