@@ -255,7 +255,11 @@ public class FileSrvService extends Service {
     private boolean ensureDaemon() {
         if (daemonHealthy()) return true;
         requestBoardDaemon();
-        return daemonHealthy();
+        for (int i = 0; i < 8; i++) {
+            try { Thread.sleep(250); } catch (InterruptedException e) { break; }
+            if (daemonHealthy()) return true;
+        }
+        return false;
     }
 
     private String sh(String script, long timeoutMs) throws Exception {
@@ -531,20 +535,45 @@ public class FileSrvService extends Service {
         respond(out, status, "application/json", json.getBytes("UTF-8"), null);
     }
 
+    private final Object progLock = new Object();
+    private String pendingProgressUrl = null;
+    private Thread progressThread = null;
+
+    /** 进度上报异步化：上传/安装线程绝不等待板子，网络慢时只丢中间进度，不拖慢点对点传输。 */
     private void reportProgress(String stage, int percent, long done, long total, int elapsed, boolean ok) {
         String ip = boardIp;
         if (ip == null) return;
-        HttpURLConnection c = null;
-        try {
-            String url = "http://" + ip + "/api/phone_srv/progress?stage=" + urlEnc(stage) + "&percent=" + percent
-                    + "&done=" + done + "&total=" + total + "&elapsed=" + elapsed + "&ok=" + (ok ? 1 : 0);
-            c = (HttpURLConnection) new URL(url).openConnection();
-            c.setConnectTimeout(800); c.setReadTimeout(800);
-            c.setRequestMethod("POST"); c.setDoOutput(true);
-            c.getOutputStream().close();
-            c.getResponseCode();
-        } catch (Throwable ignored) {}
-        finally { if (c != null) c.disconnect(); }
+        final String url = "http://" + ip + "/api/phone_srv/progress?stage=" + urlEnc(stage) + "&percent=" + percent
+                + "&done=" + done + "&total=" + total + "&elapsed=" + elapsed + "&ok=" + (ok ? 1 : 0);
+        synchronized (progLock) {
+            pendingProgressUrl = url;
+            if (progressThread == null || !progressThread.isAlive()) {
+                progressThread = new Thread(this::progressLoop, "fs-progress");
+                progressThread.setDaemon(true);
+                progressThread.start();
+            }
+        }
+    }
+
+    private void progressLoop() {
+        while (running) {
+            String url;
+            synchronized (progLock) {
+                url = pendingProgressUrl;
+                pendingProgressUrl = null;
+                if (url == null) { progressThread = null; return; }
+            }
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(300); c.setReadTimeout(300);
+                c.setRequestMethod("POST"); c.setDoOutput(true);
+                c.getOutputStream().close();
+                c.getResponseCode();
+            } catch (Throwable ignored) {
+            } finally { if (c != null) c.disconnect(); }
+        }
+        synchronized (progLock) { progressThread = null; }
     }
 
     private long targetSize(String path) {

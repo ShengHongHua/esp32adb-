@@ -81,6 +81,7 @@ static char s_tcp_last_ip[20] = {0};
 static int s_tcp_retry = 0;
 static bool s_phone_auto_kicked = false;
 static uint32_t s_last_adb_probe = 0;
+static int s_adb_probe_fail = 0;
 static bool s_cmd_sent = false;
 static int s_select_idx = 0;
 static bool s_port_no_check = false;   // 不同网络经用户确认后：只执行一次，不做检查/验证
@@ -996,14 +997,22 @@ void app_main(void) {
                         esp_err_t pe = adb_host_probe(800);
                         adb_host_unlock();
                         if (pe != ESP_OK) {
-                            ESP_LOGW(TAG, "ADB liveness probe failed, return to scan");
-                            adb_tcp_stop();
-                            s_bootstrap_mode = false;
-                            s_tcp_retry = 0;
-                            s_state = STATE_WLAN_SCAN;
-                            s_scan_started = false;
-                            s_dirty = true;
-                            break;
+                            s_adb_probe_fail++;
+                            ESP_LOGW(TAG, "ADB liveness probe failed %d/2", s_adb_probe_fail);
+                            if (s_adb_probe_fail < 2) { /* 一次超时不代表掉线，连续两次才退回扫描 */ }
+                            else {
+                                ESP_LOGW(TAG, "ADB liveness lost, return to scan");
+                                s_adb_probe_fail = 0;
+                                adb_tcp_stop();
+                                s_bootstrap_mode = false;
+                                s_tcp_retry = 0;
+                                s_state = STATE_WLAN_SCAN;
+                                s_scan_started = false;
+                                s_dirty = true;
+                                break;
+                            }
+                        } else {
+                            s_adb_probe_fail = 0;
                         }
                     }
                     char local_ip[20] = {0};
