@@ -317,8 +317,8 @@ function doInstallPick(){
   fetch('http://'+location.hostname+':8082/health',{cache:'no-store'}).then(function(r){return r.json();}).then(function(h){
     if(!h || !h.adb_ok || !h.phone_ip || !h.key) throw new Error('手机端服务未就绪');
     var base=(h.client_ip===h.phone_ip) ? 'http://127.0.0.1:8888' : ('http://'+h.phone_ip+':8888');
-    window.open(base+'/?install=1&k='+encodeURIComponent(h.key)+'&esp='+encodeURIComponent(location.hostname),'_blank');
-    addLine('[安装] 请在手机端文件管理页点“安装 APK”选择安装包');
+    window.open(base+'/install?k='+encodeURIComponent(h.key)+'&esp='+encodeURIComponent(location.hostname),'_blank');
+    addLine('[安装] 请在安装页选择 APK');
   }).catch(function(e){ addLine('[安装] 失败: '+e.message); });
 }
 var volTimer=null;

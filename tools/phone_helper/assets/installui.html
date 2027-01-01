@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>安装 APK</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:#080c17;color:#e5e7eb;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+body{display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(900px 500px at 20% 0%,rgba(56,189,248,.16),transparent 60%),#080c17}
+.card{width:100%;max-width:460px;background:#0f172a;border:1px solid #1e293b;border-radius:20px;padding:24px;box-shadow:0 30px 80px rgba(0,0,0,.5)}
+h1{font-size:20px;margin:0 0 8px}
+p{color:#94a3b8;font-size:13px;line-height:1.6;margin:0 0 18px}
+.btn{width:100%;border:0;border-radius:12px;padding:13px 16px;font-size:15px;font-weight:700;background:linear-gradient(135deg,#38bdf8,#6366f1);color:#06101f;cursor:pointer}
+.btn:disabled{opacity:.5}
+.prog{display:none;margin-top:16px;background:#0b1220;border:1px solid #1e293b;border-radius:12px;padding:12px}
+.prog.on{display:block}
+.bar{height:8px;background:#1e293b;border-radius:99px;overflow:hidden}
+.bar>div{height:100%;width:0;background:linear-gradient(90deg,#38bdf8,#6366f1);transition:width .18s}
+.ptext{margin-top:8px;font-size:12px;color:#94a3b8;white-space:pre-wrap}
+.result{margin-top:16px;font-size:14px;line-height:1.6;white-space:pre-wrap}
+.ok{color:#4ade80}.err{color:#f87171}
+a{color:#7dd3fc}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>安装 APK</h1>
+  <p>安装包直接上传到手机文件服务，然后由开发板发送安装指令；安装成功后文件会被删除。</p>
+  <input id="apk" type="file" accept=".apk,application/vnd.android.package-archive" style="display:none">
+  <button id="pick" class="btn">选择 APK</button>
+  <div id="prog" class="prog"><div class="bar"><div id="bar"></div></div><div id="ptext" class="ptext"></div></div>
+  <div id="result" class="result"></div>
+  <p style="margin-top:20px"><a id="files" href="/">打开文件管理</a></p>
+</div>
+<script>
+var qs=new URLSearchParams(location.search);
+var KEY=qs.get('k')||''; var ESP=qs.get('esp')||'';
+function $(id){return document.getElementById(id);}
+function msg(t,cls){ $('result').textContent=t; $('result').className='result '+(cls||''); }
+function init(){
+  fetch('/key',{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
+    if(d && d.key){ KEY=d.key; if(ESP) fetch('/sync?key='+encodeURIComponent(KEY)+'&esp='+encodeURIComponent(ESP),{cache:'no-store'}).catch(function(){}); }
+  }).catch(function(){});
+  var f=qs.get('k'); if(f) KEY=f;
+  $('files').href='/?k='+encodeURIComponent(KEY)+'&esp='+encodeURIComponent(ESP);
+}
+function upload(name,file){
+  msg('');
+  $('prog').classList.add('on'); $('bar').style.width='0%'; $('ptext').textContent='上传中...';
+  var xhr=new XMLHttpRequest();
+  xhr.open('POST','/upload?name='+encodeURIComponent(name)+'&k='+encodeURIComponent(KEY));
+  xhr.upload.onprogress=function(e){ if(e.lengthComputable){ var p=Math.round(e.loaded*100/e.total); $('bar').style.width=p+'%'; $('ptext').textContent='上传中 '+p+'%'; } };
+  xhr.onload=function(){
+    var d; try{ d=JSON.parse(xhr.responseText); }catch(e){ $('prog').classList.remove('on'); msg('上传响应异常','err'); return; }
+    if(!d || !d.ok){ $('prog').classList.remove('on'); msg('上传失败: '+((d&&d.msg)||''),'err'); return; }
+    $('bar').style.width='100%'; $('ptext').textContent='开发板安装中...';
+    fetch('/board_install?name='+encodeURIComponent(name)+'&k='+encodeURIComponent(KEY),{cache:'no-store'}).then(function(r){return r.json();}).then(function(r){
+      $('prog').classList.remove('on');
+      if(r && r.ok) msg('安装完成','ok'); else msg('安装失败: '+((r&&r.msg)||''),'err');
+    }).catch(function(e){ $('prog').classList.remove('on'); msg('安装请求失败: '+e.message,'err'); });
+  };
+  xhr.onerror=function(){ $('prog').classList.remove('on'); msg('上传网络失败','err'); };
+  xhr.ontimeout=function(){ $('prog').classList.remove('on'); msg('上传超时','err'); };
+  xhr.timeout=300000; xhr.send(file);
+}
+$('pick').onclick=function(){ $('apk').value=''; $('apk').click(); };
+$('apk').onchange=function(){
+  var f=this.files[0]; if(!f) return;
+  var name=f.name.replace(/[^a-zA-Z0-9._-]/g,'_');
+  upload(name,f);
+};
+setTimeout(init,100);
+</script>
+</body>
+</html>

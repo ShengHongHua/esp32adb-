@@ -375,17 +375,24 @@ public class FileSrvService extends Service {
     }
 
     private void watchdogLoop() {
+        long lastAttempt = 0;
         while (running) {
             try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
             if (!running) return;
-            if (System.currentTimeMillis() - lastBoard > HEARTBEAT_TIMEOUT_MS) {
+            long now = System.currentTimeMillis();
+            if (now - lastBoard > HEARTBEAT_TIMEOUT_MS && now - lastAttempt >= 15000) {
+                lastAttempt = now;
                 Log.w(TAG, "no board heartbeat for " + HEARTBEAT_TIMEOUT_MS + "ms, self-uninstall");
-                running = false;
-                try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
+                try { flog("no board heartbeat, try self-uninstall"); } catch (Throwable ignored) {}
                 selfUninstall();
-                stopForeground(true);
-                stopSelf();
-                return;
+                if (!isInstalled()) {
+                    running = false;
+                    try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
+                    stopForeground(true);
+                    stopSelf();
+                    return;
+                }
+                try { flog("self-uninstall failed; keep file server running and retry"); } catch (Throwable ignored) {}
             }
         }
     }
@@ -401,34 +408,19 @@ public class FileSrvService extends Service {
         if (!isInstalled()) { flog("package uninstalled via shell daemon"); return; }
         PrivateKey k = adbKey();
         if (k != null) {
-            try {
-                flog("trying local adb pm uninstall");
-                String out = AdbLocal.execText(k, adbPub(), "pm uninstall " + pkg);
-                flog("adb uninstall output: " + out);
-            } catch (Throwable t) {
-                flog("adb uninstall failed: " + t);
-            }
+            final PrivateKey fk = k;
+            Thread t = new Thread(() -> {
+                try {
+                    flog("trying local adb pm uninstall");
+                    String out = AdbLocal.execText(fk, adbPub(), "pm uninstall " + pkg);
+                    flog("adb uninstall output: " + out);
+                } catch (Throwable e) { flog("adb uninstall failed: " + e); }
+            }, "fs-uninstall");
+            t.setDaemon(true); t.start();
+            try { t.join(6000); } catch (InterruptedException ignored) {}
         }
         if (!isInstalled()) { flog("package uninstalled via local adb"); return; }
-        try {
-            PackageInstaller installer = getPackageManager().getPackageInstaller();
-            Intent intent = new Intent(this, UninstallReceiver.class);
-            PendingIntent pi = PendingIntent.getBroadcast(this, 1, intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            installer.uninstall(pkg, pi.getIntentSender());
-            flog("PackageInstaller.uninstall requested");
-        } catch (Throwable t) {
-            flog("PackageInstaller.uninstall failed: " + t);
-        }
-        try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
-        if (isInstalled()) {
-            try {
-                Intent del = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg));
-                del.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(del);
-                flog("ACTION_DELETE requested");
-            } catch (Throwable t2) { flog("ACTION_DELETE failed: " + t2); }
-        }
+        flog("automatic self-uninstall failed; retrying while keeping file server alive");
     }
 
     private void acceptLoop() {
@@ -647,6 +639,19 @@ public class FileSrvService extends Service {
         }
     }
 
+    private String buildInstallHtml() {
+        try {
+            InputStream is = getAssets().open("installui.html");
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] b = new byte[8192]; int r;
+            while ((r = is.read(b)) > 0) bos.write(b, 0, r);
+            is.close();
+            return bos.toString("UTF-8");
+        } catch (Throwable t) {
+            return "<!doctype html><meta charset='utf-8'><body style='background:#0a0f1e;color:#e8eefc;font-family:sans-serif;padding:24px'><h2>安装 APK</h2><p>界面资源加载失败，请查看 helper.log。</p></body>";
+        }
+    }
+
     private String buildHtml() {
         try {
             InputStream is = getAssets().open("fileui.html");
@@ -729,6 +734,9 @@ public class FileSrvService extends Service {
             /* 页面本身不校验密钥：密钥会轮换，刷新旧 URL 时先加载页面，再由 JS 同步当前密钥。所有数据接口仍校验。 */
             if (path.equals("/") || path.isEmpty()) {
                 respond(out, "200 OK", "text/html; charset=utf-8", buildHtml().getBytes("UTF-8"), "Cache-Control: no-store"); return;
+            }
+            if (path.equals("/install") || path.equals("/install/")) {
+                respond(out, "200 OK", "text/html; charset=utf-8", buildInstallHtml().getBytes("UTF-8"), "Cache-Control: no-store"); return;
             }
 
             if (!keyOk(key)) { respondJson(out, "403 Forbidden", "{\"ok\":false,\"msg\":\"bad or missing key\"}"); return; }
