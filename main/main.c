@@ -997,6 +997,10 @@ void app_main(void) {
                     if (strlen(s_tcp_last_ip) >= 7 && s_tcp_retry < 8) {
                         s_tcp_retry++;
                         ESP_LOGW(TAG, "TCP lost, reconnect %d/8 -> %s", s_tcp_retry, s_tcp_last_ip);
+                        ssd1306_clear();
+                        ssd1306_draw_str(0, 0, "Reconnecting...");
+                        ssd1306_draw_str(0, 16, s_tcp_last_ip);
+                        ssd1306_update();
                         adb_tcp_stop();
                         vTaskDelay(pdMS_TO_TICKS(800));
                         if (adb_tcp_start(s_tcp_last_ip, 5555) == ESP_OK) {
