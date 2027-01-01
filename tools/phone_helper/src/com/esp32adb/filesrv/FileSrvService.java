@@ -236,7 +236,7 @@ public class FileSrvService extends Service {
         if (ip == null || ip.isEmpty()) return;
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL("http://" + ip + "/api/phone_srv/start").openConnection();
+            c = (HttpURLConnection) new URL("http://" + ip + "/api/phone_srv/start?force=1").openConnection();
             c.setConnectTimeout(1500); c.setReadTimeout(12000);
             c.setRequestMethod("GET");
             c.getResponseCode();
@@ -627,7 +627,8 @@ public class FileSrvService extends Service {
                 out.write(h.getBytes("ISO-8859-1")); out.flush(); return;
             }
             if (path.equals("/ping")) {
-                try { String rip = s.getInetAddress().getHostAddress(); if (rip != null && rip.length() > 0) boardIp = rip; } catch (Exception ignored) {}
+                String bid = queryParam(query, "board");
+                if (bid != null && bid.length() > 0 && bid.length() < 64) boardIp = bid;
                 updateToken(queryParam(query, "key"));
                 lastBoard = System.currentTimeMillis();
                 respondJson(out, "200 OK", "{\"ok\":true}"); return;

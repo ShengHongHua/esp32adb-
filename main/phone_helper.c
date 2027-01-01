@@ -5,6 +5,7 @@
  */
 #include "phone_helper.h"
 #include "adb_host.h"
+#include "wifi_ap.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -47,8 +48,11 @@ static bool ping_phone(const char *ip, int port, const char *key) {
         ESP_LOGW(TAG, "ping connect %s:%d fail errno=%d", ip, port, errno);
         close(s); return false;
     }
-    char req[160];
-    int rl = snprintf(req, sizeof(req), "GET /ping?key=%s HTTP/1.0\r\nHost: phone\r\nConnection: close\r\n\r\n", key ? key : "");
+    char board_ip[20] = {0};
+    wifi_get_ip_str(board_ip, sizeof(board_ip));
+    char req[192];
+    int rl = snprintf(req, sizeof(req), "GET /ping?key=%s&board=%s HTTP/1.0\r\nHost: phone\r\nConnection: close\r\n\r\n",
+                      key ? key : "", board_ip);
     send(s, req, rl, 0);
     char buf[96];
     int r = recv(s, buf, sizeof(buf), 0);

@@ -819,7 +819,7 @@ static esp_err_t api_helper_key_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-#define HELPER_VERSION "adbfs-13"
+#define HELPER_VERSION "adbfs-14"
 
 static void get_phone_lan_ip(char *out, size_t n) {
     adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", out, n);
@@ -827,7 +827,7 @@ static void get_phone_lan_ip(char *out, size_t n) {
 }
 
 /* 调用方需持有 adb_host_lock。确保 helper 为当前版本、运行在 8888，并启动 shell 守护脚本。 */
-static bool phone_srv_ensure_locked(void) {
+static bool phone_srv_ensure_locked(bool force_daemon) {
     char ip_out[64] = {0}, tmp[256] = {0}, inst[512] = {0}, ver[64] = {0};
     push_helper_secrets();
     get_phone_lan_ip(ip_out, sizeof(ip_out));
@@ -838,8 +838,8 @@ static bool phone_srv_ensure_locked(void) {
         if (strcmp(ver, HELPER_VERSION) == 0) {
             strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);
             s_phone_srv_running = true;
-            start_shell_daemon();
-            ESP_LOGI(TAG, "phone_srv: helper already running version=%s ip=%s", ver, s_phone_ip);
+            start_shell_daemon_ex(force_daemon);
+            ESP_LOGI(TAG, "phone_srv: helper already running version=%s ip=%s force_daemon=%d", ver, s_phone_ip, (int)force_daemon);
             return true;
         }
         ESP_LOGI(TAG, "phone_srv: helper version '%s' != '%s', updating", ver, HELPER_VERSION);
@@ -891,7 +891,7 @@ static void phone_srv_auto_task(void *arg) {
     if (adb_tcp_is_ready()) {
         for (int attempt = 0; attempt < 3 && !ok; attempt++) {
             adb_host_lock();
-            ok = phone_srv_ensure_locked();
+            ok = phone_srv_ensure_locked(true);
             adb_host_unlock();
             if (!ok) vTaskDelay(pdMS_TO_TICKS(1500));
         }
@@ -909,10 +909,15 @@ void phone_srv_auto_deploy(void) {
     if (xTaskCreate(phone_srv_auto_task, "phone_auto", 16384, NULL, 3, NULL) != pdPASS) s_phone_auto_busy = false;
 }
 
-/* /api/phone_srv/start: 按需确保 helper 就绪（文件管理器/安装 APK 入口） */
+/* /api/phone_srv/start: 按需确保 helper 就绪（文件管理器/安装 APK 入口）；force=1 时强制重启守护进程 */
 static esp_err_t api_phone_srv_start_handler(httpd_req_t *req) {
+    char q[64] = {0}, fv[8] = {0};
+    bool force = false;
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
+        if (httpd_query_key_value(q, "force", fv, sizeof(fv)) == ESP_OK) force = atoi(fv) != 0;
+    }
     adb_host_lock();
-    bool ok = phone_srv_ensure_locked();
+    bool ok = phone_srv_ensure_locked(force);
     adb_host_unlock();
     if (ok) phone_helper_ping_now();
     ESP_LOGI(TAG, "phone_srv start: ok=%d ip='%s' port_open=%d", (int)ok, ok ? s_phone_ip : "", (int)ok);
