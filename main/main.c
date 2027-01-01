@@ -797,6 +797,10 @@ void app_main(void) {
     phone_helper_start(); /* helper APK 心跳保活/清理 */
     health_server_start(); /* 独立 8082 健康服务（Web 核，不占 ADB 锁） */
 
+    /* 初始化完成：机器人从左侧走进来吞掉屏幕中央的文字，然后进入主菜单。
+       动画故意放在所有初始化之后、主循环之前，启动期间用户先看到中间那行字。 */
+    ssd1306_boot_animation();
+
     /* 【v67】REPL命令（运行在独立任务）通过此变量请求主循环改状态。
        必须在 g_app_state=s_state 之前处理，否则会被旧 s_state 覆盖。 */
     extern volatile int g_console_goto_req;
