@@ -820,7 +820,7 @@ static esp_err_t api_helper_key_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-#define HELPER_VERSION "adbfs-25"
+#define HELPER_VERSION "adbfs-26"
 
 static void get_phone_lan_ip(char *out, size_t n) {
     adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", out, n);
@@ -918,6 +918,58 @@ static esp_err_t api_phone_install_handler(httpd_req_t *req) {
     else snprintf(resp, sizeof(resp), "{\"ok\":false,\"msg\":\"pm install failed\"}");
     ESP_LOGI(TAG, "board install %s rc=%d ok=%d out='%s'", name, (int)rc, (int)ok, out);
     httpd_resp_sendstr(req, resp);
+    return ESP_OK;
+}
+
+static esp_err_t api_phone_proxy_upload_handler(httpd_req_t *req) {
+    char q[160] = {0}, name[128] = {0};
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "missing name"); return ESP_FAIL; }
+    if (httpd_query_key_value(q, "name", name, sizeof(name)) != ESP_OK) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "missing name"); return ESP_FAIL; }
+    for (char *p = name; *p; p++) if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '.' || *p == '_' || *p == '-')) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name"); return ESP_FAIL;
+    }
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_type(req, "application/json");
+    char ip[64] = {0};
+    if (s_phone_ip[0]) snprintf(ip, sizeof(ip), "%s", s_phone_ip);
+    else { const char *p = adb_tcp_get_current_ip(); if (p) snprintf(ip, sizeof(ip), "%s", p); }
+    if (!ip[0] || req->content_len <= 0) { httpd_resp_sendstr(req, "{\"ok\":false,\"msg\":\"phone not ready\"}"); return ESP_OK; }
+    int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
+    bool ok = false;
+    if (fd >= 0) {
+        struct timeval tv = { .tv_sec = 20, .tv_usec = 0 };
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        struct sockaddr_in sa; memset(&sa, 0, sizeof(sa)); sa.sin_family = AF_INET; sa.sin_port = htons(8888);
+        if (inet_aton(ip, &sa.sin_addr) != 0 && connect(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0) {
+            char hdr[384];
+            int hl = snprintf(hdr, sizeof(hdr),
+                "POST /upload?name=%s&k=%s HTTP/1.1\r\nHost: %s:8888\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+                name, phone_helper_current_key(), ip, req->content_len);
+            if (send(fd, hdr, hl, 0) == hl) {
+                char buf[4096]; int remain = req->content_len;
+                while (remain > 0) {
+                    int want = remain > (int)sizeof(buf) ? (int)sizeof(buf) : remain;
+                    int r = httpd_req_recv(req, buf, want);
+                    if (r <= 0) { if (r == HTTPD_SOCK_ERR_TIMEOUT) continue; break; }
+                    int off = 0;
+                    while (off < r) { int w = send(fd, buf + off, r - off, 0); if (w <= 0) break; off += w; }
+                    if (off < r) break;
+                    remain -= r;
+                }
+                if (remain == 0) {
+                    char rb[512] = {0}; int rn = recv(fd, rb, sizeof(rb) - 1, 0);
+                    if (rn > 0) rb[rn] = 0;
+                    ok = (strstr(rb, "200 OK") != NULL && strstr(rb, "\"ok\":true") != NULL);
+                    ESP_LOGI(TAG, "proxy upload %s resp='%s'", name, rb);
+                }
+            }
+        } else {
+            ESP_LOGW(TAG, "proxy upload connect %s:8888 failed", ip);
+        }
+        close(fd);
+    }
+    httpd_resp_sendstr(req, ok ? "{\"ok\":true}" : "{\"ok\":false,\"msg\":\"proxy upload failed\"}");
     return ESP_OK;
 }
 
@@ -1113,11 +1165,13 @@ static void long_http_task(void *arg) {
             httpd_uri_t l_part = { .uri="/api/screenrecord/part", .method=HTTP_GET, .handler=api_screenrecord_part_handler };
             httpd_uri_t l_psrv = { .uri="/api/phone_srv/start", .method=HTTP_GET, .handler=api_phone_srv_start_handler };
             httpd_uri_t l_inst = { .uri="/api/phone_srv/install", .method=HTTP_GET, .handler=api_phone_install_handler };
+            httpd_uri_t l_up = { .uri="/api/phone_srv/upload", .method=HTTP_POST, .handler=api_phone_proxy_upload_handler };
             httpd_register_uri_handler(long_srv, &l_shot);
             httpd_register_uri_handler(long_srv, &l_rec);
             httpd_register_uri_handler(long_srv, &l_part);
             httpd_register_uri_handler(long_srv, &l_psrv);
             httpd_register_uri_handler(long_srv, &l_inst);
+            httpd_register_uri_handler(long_srv, &l_up);
             ESP_LOGI("http_srv", "long httpd on :8083 (core1) attempt=%d", attempt + 1);
             vTaskDelete(NULL);
             return;

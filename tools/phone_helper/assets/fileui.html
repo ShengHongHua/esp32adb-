@@ -176,6 +176,7 @@ let dir = qs.get('dir') || '/sdcard';
 let moveSrc = '';
 let showHidden = false;
 let currentEntries = [];
+let loadedDir = '';
 
 const IC = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -190,11 +191,9 @@ function toast(t,kind){ const e=$('toast'); e.textContent=t; e.className='toast 
 function fmt(n){ if(n===undefined||n===null) return ''; if(n<1024) return n+' B'; if(n<1048576) return (n/1024).toFixed(1)+' KB'; if(n<1073741824) return (n/1048576).toFixed(1)+' MB'; return (n/1073741824).toFixed(2)+' GB'; }
 
 function pollKey(){
-  if(!ESP) return Promise.resolve();
-  return fetch('http://'+ESP+'/api/helper/key',{cache:'no-store'}).then(r=>r.json()).then(d=>{
-    if(d && d.ok && d.key){
-      KEY=d.key; setStatus('已连接 · 密钥已同步','ok');
-      return fetch('/sync?key='+encodeURIComponent(KEY)+'&esp='+encodeURIComponent(ESP),{cache:'no-store'}).catch(function(){});
+  return fetch('/key',{cache:'no-store'}).then(r=>r.json()).then(d=>{
+    if(d && d.key){ KEY=d.key; setStatus('已连接 · 密钥已同步','ok');
+      if(ESP) return fetch('/sync?key='+encodeURIComponent(KEY)+'&esp='+encodeURIComponent(ESP),{cache:'no-store'}).catch(function(){});
     }
   }).catch(()=>{ setStatus('开发板离线，沿用上次密钥','off'); });
 }
@@ -238,6 +237,7 @@ function load(p){
     clearTimeout(timer);
     if(!d.ok) throw new Error(d.msg || '读取失败');
     currentEntries = d.entries || [];
+    loadedDir = p;
     render(currentEntries);
   }).catch(e=>{
     if(seq !== loadSeq) return;
@@ -340,7 +340,7 @@ $('btnGo').onclick = ()=>load($('pathInput').value);
 $('pathInput').onkeydown = e => { if(e.key==='Enter') load($('pathInput').value); };
 $('btnUpload').onclick = ()=>{ $('fileInput').multiple=true; $('fileInput').click(); };
 $('fileInput').onchange = uploadFiles;
-$('btnHidden').onclick = ()=>{ showHidden = !showHidden; $('btnHidden').classList.toggle('on', showHidden); render(currentEntries); };
+$('btnHidden').onclick = ()=>{ showHidden = !showHidden; $('btnHidden').classList.toggle('on', showHidden); if(loadedDir===dir) render(currentEntries); else load(dir); };
 $('mvCancel').onclick = closeMove;
 $('mvOk').onclick = doMove;
 $('mvTo').onkeydown = e => { if(e.key==='Enter') doMove(); };

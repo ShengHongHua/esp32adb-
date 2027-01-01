@@ -299,10 +299,10 @@ function progPoll(){
   }).catch(function(){});
 }
 function progStart(){ if(progTimer) clearInterval(progTimer); lastProgStage=''; progTimer=setInterval(progPoll,600); }
-function uploadApkXhr(base,name,key,file){
+function uploadApkXhr(url,file){
   return new Promise(function(resolve,reject){
     var xhr=new XMLHttpRequest();
-    xhr.open('POST', base+'/upload?name='+encodeURIComponent(name)+'&k='+encodeURIComponent(key));
+    xhr.open('POST', url);
     xhr.timeout=300000;
     xhr.setRequestHeader('Content-Type','text/plain');
     xhr.onload=function(){ var d; try{ d=JSON.parse(xhr.responseText); }catch(e){ reject(new Error('上传响应异常 HTTP '+xhr.status)); return; } resolve({status:xhr.status,d:d}); };
@@ -315,34 +315,21 @@ function progReset(){ fetch('/api/phone_srv/progress?stage=idle&percent=0&done=0
 function doInstallPick(){
   var f=document.getElementById('apkInput'); f.value=''; f.click();
   f.onchange=function(){
-    var file=f.files[0]; f.value=''; if(!file) return;
+    var file=f.files[0]; if(!file) return;
     var name=file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
-    function key(){ return getHelperKey(); }
-    function stop(){ if(progTimer){clearInterval(progTimer);progTimer=null;} var e=document.getElementById('prog'); if(e)e.style.display='none'; }
-    var phoneBase = '';
-    function viaBoard(){
-      return fetch('/api/phone_srv/start').then(function(r){return r.json();}).then(function(d){
-        if(!d.ok) throw new Error(d.msg||'server start failed');
-        return key().then(function(k){ return {phone_ip:d.phone_ip,port:d.port,key:k}; });
-      });
-    }
-    function target(){
-      /* 优先走独立健康端口拿手机 IP/key，不再等板子主 httpd；helper 已在运行时纯点对点上传 */
-      return fetch('http://'+location.hostname+':8082/health',{cache:'no-store'}).then(function(r){return r.json();}).then(function(h){
-        if(h && h.adb_ok && h.phone_ip && h.key) return {phone_ip:h.phone_ip,port:8888,key:h.key};
-        return viaBoard();
-      }).catch(function(){ return viaBoard(); });
-    }
+    function stop(){ if(progTimer){clearInterval(progTimer);progTimer=null;} var e=document.getElementById('prog'); if(e)e.style.display='none'; try{f.value='';}catch(_){} }
     addLine('[安装] 准备手机端服务...'); progReset(); progStart();
-    target().then(function(t){
-      phoneBase='http://'+t.phone_ip+':'+t.port;
-      addLine('[安装] 直传 '+t.phone_ip+':'+t.port+' ...');
-      return uploadApkXhr(phoneBase,name,t.key,file)
-      .then(function(r){ if(r.status<200||r.status>=300) throw new Error('upload HTTP '+r.status); if(!r.d||!r.d.ok) throw new Error((r.d&&r.d.msg)||'upload failed'); addLine('[安装] 上传完成 '+Math.round(file.size/1024)+'KB，通知开发板安装...'); stop();
-        return fetch(longBase()+'/api/phone_srv/install?name='+encodeURIComponent(name),{cache:'no-store'}).then(function(r){ return r.json(); });
-      })
-      .then(function(res){ if(!res.ok) throw new Error(res.msg||'install failed'); addLine('[安装] 开发板安装完成'); });
-    }).catch(function(e){ addLine('[安装] 失败: '+e.message); stop(); });
+    fetch('/api/phone_srv/start').then(function(r){return r.json();}).then(function(d){
+      if(!d.ok) throw new Error(d.msg||'server start failed');
+      addLine('[安装] 上传到手机文件服务...');
+      return uploadApkXhr(longBase()+'/api/phone_srv/upload?name='+encodeURIComponent(name), file);
+    }).then(function(r){
+      if(r.status<200||r.status>=300) throw new Error('upload HTTP '+r.status);
+      if(!r.d||!r.d.ok) throw new Error((r.d&&r.d.msg)||'upload failed');
+      addLine('[安装] 上传完成 '+Math.round(file.size/1024)+'KB，通知开发板安装...'); stop();
+      return fetch(longBase()+'/api/phone_srv/install?name='+encodeURIComponent(name),{cache:'no-store'}).then(function(r){ return r.json(); });
+    }).then(function(res){ if(!res.ok) throw new Error(res.msg||'install failed'); addLine('[安装] 开发板安装完成'); })
+    .catch(function(e){ addLine('[安装] 失败: '+e.message); stop(); });
   };
 }
 var volTimer=null;

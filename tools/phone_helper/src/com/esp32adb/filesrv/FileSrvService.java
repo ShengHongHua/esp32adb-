@@ -681,6 +681,7 @@ public class FileSrvService extends Service {
                 String h = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                 out.write(h.getBytes("ISO-8859-1")); out.flush(); return;
             }
+            if (path.equals("/key")) { respondJson(out, "200 OK", "{\"ok\":true,\"key\":\"" + esc(curKey == null ? "" : curKey) + "\"}"); return; }
             if (path.equals("/ping")) {
                 String bid = queryParam(query, "board");
                 if (bid != null && bid.length() > 0 && bid.length() < 64) boardIp = bid;
