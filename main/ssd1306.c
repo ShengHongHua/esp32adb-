@@ -12,6 +12,9 @@
 
 static uint8_t s_addr = 0x3C;
 static uint8_t buffer[1024];
+/* 上一次真正写到屏幕的内容：静态画面每 50ms 重绘一次时不再重复走 I2C，
+   避免旧 I2C 驱动在 WiFi 负载下 ISR 卡死触发中断看门狗（板子随机重启）。 */
+static uint8_t sent_buffer[1024];
 
 typedef struct { char c; uint8_t col[5]; } ascii_glyph_t;
 static const ascii_glyph_t ascii_table[] = {
@@ -77,6 +80,7 @@ void ssd1306_init(void) {
     uint8_t cmds[] = {0xAE,0x20,0x00,0xB0,0xC8,0x00,0x10,0x40,0x81,0xFF,0xA1,0xA6,0xA8,0x3F,0xA4,0xD3,0x00,0xD5,0x80,0xD9,0xF1,0xDA,0x12,0xDB,0x40,0x8D,0x14,0xAF};
     for (int i = 0; i < sizeof(cmds); i++) i2c_write_cmd(cmds[i]);
     memset(buffer, 0, sizeof(buffer));
+    memset(sent_buffer, 0, sizeof(sent_buffer));
 }
 
 void ssd1306_clear(void) { memset(buffer, 0, sizeof(buffer)); }
@@ -191,6 +195,7 @@ void ssd1306_draw_str_big_ascii(uint8_t x, uint8_t y, const char *str, uint8_t s
 }
 
 void ssd1306_update(void) {
+    if (memcmp(buffer, sent_buffer, sizeof(buffer)) == 0) return;
     for (int i = 0; i < 8; i++) {
         i2c_cmd_handle_t h = i2c_cmd_link_create(); i2c_master_start(h);
         i2c_master_write_byte(h, (s_addr<<1)|I2C_MASTER_WRITE, true); i2c_master_write_byte(h, 0x00, true);
@@ -201,6 +206,7 @@ void ssd1306_update(void) {
         i2c_master_write(h, &buffer[i*128], 128, true); i2c_master_stop(h);
         i2c_master_cmd_begin(I2C_NUM, h, 50 / portTICK_PERIOD_MS); i2c_cmd_link_delete(h);
     }
+    memcpy(sent_buffer, buffer, sizeof(buffer));
 }
 
 static void clear_pixel(int x, int y) {
