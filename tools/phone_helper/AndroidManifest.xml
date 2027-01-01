@@ -8,6 +8,7 @@
     <application
         android:label="ADB Files"
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:debuggable="false">
         <activity
             android:name=".Starter"

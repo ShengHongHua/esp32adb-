@@ -819,7 +819,7 @@ static esp_err_t api_helper_key_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-#define HELPER_VERSION "adbfs-10"
+#define HELPER_VERSION "adbfs-11"
 
 static void get_phone_lan_ip(char *out, size_t n) {
     adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", out, n);
@@ -906,7 +906,7 @@ static void phone_srv_auto_task(void *arg) {
 void phone_srv_auto_deploy(void) {
     if (s_phone_auto_busy) return;
     s_phone_auto_busy = true;
-    if (xTaskCreate(phone_srv_auto_task, "phone_auto", 8192, NULL, 3, NULL) != pdPASS) s_phone_auto_busy = false;
+    if (xTaskCreate(phone_srv_auto_task, "phone_auto", 16384, NULL, 3, NULL) != pdPASS) s_phone_auto_busy = false;
 }
 
 /* /api/phone_srv/start: 按需确保 helper 就绪（文件管理器/安装 APK 入口） */

@@ -32,6 +32,7 @@ import java.net.URL;
 import java.net.URLDecoder;
 import java.security.PrivateKey;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
@@ -40,7 +41,7 @@ import java.util.Locale;
 public class FileSrvService extends Service {
     private static final String TAG = "esp32adbfs";
     private static final int PORT = 8888;
-    private static final long HEARTBEAT_TIMEOUT_MS = 60000L;
+    private static final long HEARTBEAT_TIMEOUT_MS = 300000L;
     private static final long PREV_KEY_GRACE_MS = 60000L;
     private static final String CHANNEL_ID = "adb_files";
     private static final String KEY_FILE = "board_adb.key";
@@ -59,6 +60,7 @@ public class FileSrvService extends Service {
     private final Object installLock = new Object();
     private volatile boolean installing = false;
     private volatile String boardIp = null;
+    private final AtomicInteger activeRequests = new AtomicInteger();
 
     @Override public void onCreate() {
         super.onCreate();
@@ -205,14 +207,28 @@ public class FileSrvService extends Service {
         try { daemonExec("true", 1500); return true; } catch (Throwable t) { return false; }
     }
 
-    /** Prefer the shell daemon; if it is dead/stuck (common after a helper update), fall back to the
-        board-pushed ADB key over localhost:5555 so the file manager still works without user action. */
+    /** Ask the board to (re)start the shell daemon. Safe no-op when the board is unreachable. */
+    private void requestBoardDaemon() {
+        String ip = boardIp;
+        if (ip == null || ip.isEmpty()) return;
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL("http://" + ip + "/api/phone_srv/start").openConnection();
+            c.setConnectTimeout(1500); c.setReadTimeout(12000);
+            c.setRequestMethod("GET");
+            c.getResponseCode();
+            flog("requested board daemon restart");
+        } catch (Throwable t) { flog("board daemon restart request failed: " + t); }
+        finally { if (c != null) c.disconnect(); }
+    }
+
+    /** Prefer the shell daemon; if it is dead, ask the board to restart it. Never use blocking local ADB here. */
     private String sh(String script, long timeoutMs) throws Exception {
-        if (daemonHealthy()) return daemonExec(script, timeoutMs);
-        PrivateKey k = adbKey();
-        if (k == null) throw new IOException("shell daemon unavailable and no adb key");
-        flog("daemon unavailable, local adb fallback");
-        return AdbLocal.execText(k, adbPub(), script);
+        if (!daemonHealthy()) {
+            requestBoardDaemon();
+            if (!daemonHealthy()) throw new IOException("shell daemon unavailable");
+        }
+        return daemonExec(script, timeoutMs);
     }
 
     private String sh(String script) throws Exception {
@@ -223,7 +239,7 @@ public class FileSrvService extends Service {
         while (running) {
             try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
             if (!running) return;
-            if (System.currentTimeMillis() - lastBoard > HEARTBEAT_TIMEOUT_MS) {
+            if (System.currentTimeMillis() - lastBoard > HEARTBEAT_TIMEOUT_MS && activeRequests.get() == 0) {
                 Log.w(TAG, "no board heartbeat for " + HEARTBEAT_TIMEOUT_MS + "ms, self-uninstall");
                 running = false;
                 try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
@@ -480,6 +496,7 @@ public class FileSrvService extends Service {
     }
 
     private void handle(Socket s) {
+        activeRequests.incrementAndGet();
         try {
             s.setSoTimeout(30000);
             InputStream in = new BufferedInputStream(s.getInputStream());
@@ -645,6 +662,6 @@ public class FileSrvService extends Service {
             respondJson(out, "404 Not Found", "{\"error\":\"unknown endpoint\"}");
         } catch (Throwable t) {
             Log.w(TAG, "connection error: " + t);
-        } finally { try { s.close(); } catch (Exception ignored) {} }
+        } finally { activeRequests.decrementAndGet(); try { s.close(); } catch (Exception ignored) {} }
     }
 }
