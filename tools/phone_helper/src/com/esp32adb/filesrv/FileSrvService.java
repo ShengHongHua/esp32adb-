@@ -54,7 +54,7 @@ public class FileSrvService extends Service {
 
     private volatile boolean running = false;
     private volatile long lastBoard = 0;
-    private ServerSocket serverSocket;
+    private volatile ServerSocket serverSocket;
     private File dir;
     private volatile String curKey = null, prevKey = null;
     private volatile long prevKeyAt = 0;
@@ -424,17 +424,39 @@ public class FileSrvService extends Service {
     }
 
     private void acceptLoop() {
-        try {
-            serverSocket = new ServerSocket();
-            serverSocket.setReuseAddress(true);
-            serverSocket.bind(new InetSocketAddress(PORT));
-            Log.i(TAG, "listening on 0.0.0.0:" + PORT);
-            while (running) {
-                final Socket s;
-                try { s = serverSocket.accept(); } catch (IOException e) { if (!running) break; continue; }
-                new Thread(() -> handle(s), "fs-conn").start();
+        while (running) {
+            ServerSocket ss = null;
+            try {
+                ss = new ServerSocket();
+                ss.setReuseAddress(true);
+                ss.bind(new InetSocketAddress(PORT));
+                serverSocket = ss;
+                Log.i(TAG, "listening on 0.0.0.0:" + PORT);
+                while (running) {
+                    final Socket s;
+                    try { s = ss.accept(); }
+                    catch (IOException e) {
+                        if (!running) break;
+                        Log.w(TAG, "accept failed, rebuilding listener: " + e);
+                        flog("accept failed, rebuilding listener: " + e);
+                        break;
+                    }
+                    try { new Thread(() -> handle(s), "fs-conn").start(); }
+                    catch (Throwable t) {
+                        Log.e(TAG, "spawn handler failed", t);
+                        try { s.close(); } catch (Throwable ignored) {}
+                    }
+                }
+            } catch (Throwable t) {
+                Log.e(TAG, "accept loop failed", t);
+                flog("accept loop failed: " + t);
+            } finally {
+                try { if (ss != null) ss.close(); } catch (Throwable ignored) {}
+                if (serverSocket == ss) serverSocket = null;
             }
-        } catch (Throwable t) { Log.e(TAG, "accept loop failed", t); }
+            if (!running) break;
+            try { Thread.sleep(500); } catch (InterruptedException e) { return; }
+        }
     }
 
     private static String readHeader(InputStream in) throws IOException {

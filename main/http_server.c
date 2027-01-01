@@ -832,7 +832,7 @@ static esp_err_t api_helper_key_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-#define HELPER_VERSION "adbfs-29"
+#define HELPER_VERSION "adbfs-30"
 
 static void get_phone_lan_ip(char *out, size_t n) {
     adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", out, n);
@@ -848,24 +848,27 @@ static void push_session_key(void) {
 }
 
 static bool phone_srv_ensure_locked(bool force_daemon) {
-    char ip_out[64] = {0}, tmp[256] = {0}, inst[512] = {0}, ver[64] = {0};
+    char ip_out[64] = {0}, tmp[256] = {0}, inst[512] = {0}, ver[64] = {0}, pth[128] = {0};
     push_helper_secrets();
     push_session_key();
     get_phone_lan_ip(ip_out, sizeof(ip_out));
-    bool port_open = (strlen(ip_out) >= 7 && phone_port_open(ip_out, s_phone_port));
-    if (port_open) {
-        adb_host_exec_cmd_capture("cat " PHONE_HELPER_DIR "/helper.version 2>/dev/null", ver, sizeof(ver));
-        for (size_t i = 0; i < sizeof(ver) && ver[i]; i++) if (ver[i] == '\n' || ver[i] == '\r') { ver[i] = 0; break; }
-        if (strcmp(ver, HELPER_VERSION) == 0) {
-            strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);
-            s_phone_srv_running = true;
-            start_shell_daemon_ex(force_daemon);
-            push_session_key();
-            ESP_LOGI(TAG, "phone_srv: helper already running version=%s ip=%s force_daemon=%d", ver, s_phone_ip, (int)force_daemon);
-            return true;
-        }
-        ESP_LOGI(TAG, "phone_srv: helper version '%s' != '%s', updating", ver, HELPER_VERSION);
+    /* 不能拿板子->手机 8888 的 TCP 探测当准：部分热点/iPhone 下这一段常不通，
+       但手机自己的 helper 和浏览器->手机是好的。以 ADB 的安装状态 + 版本号为准。 */
+    adb_host_exec_cmd_capture("cat " PHONE_HELPER_DIR "/helper.version 2>/dev/null", ver, sizeof(ver));
+    for (size_t i = 0; i < sizeof(ver) && ver[i]; i++) if (ver[i] == '\n' || ver[i] == '\r') { ver[i] = 0; break; }
+    adb_host_exec_cmd_capture("pm path com.esp32adb.filesrv 2>/dev/null", pth, sizeof(pth));
+    bool installed = strstr(pth, "package:") != NULL;
+    if (installed && strcmp(ver, HELPER_VERSION) == 0) {
+        /* 版本对：只负责把它叫醒（被系统冻结时 am start 会解冻），不因 8888 探测失败而重装 */
+        adb_host_exec_cmd_capture("am start -n com.esp32adb.filesrv/.Starter", tmp, sizeof(tmp));
+        if (strlen(ip_out) >= 7) strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);
+        s_phone_srv_running = true;
+        start_shell_daemon_ex(force_daemon);
+        push_session_key();
+        ESP_LOGI(TAG, "phone_srv: helper ready version=%s ip=%s force_daemon=%d", ver, s_phone_ip, (int)force_daemon);
+        return true;
     }
+    ESP_LOGI(TAG, "phone_srv: helper installed=%d version='%s' != '%s', updating", (int)installed, ver, HELPER_VERSION);
     s_phone_srv_running = false;
     adb_host_exec_cmd_capture("mkdir -p /data/local/tmp/adb_srv", tmp, sizeof(tmp));
     size_t apk_len = (size_t)(phone_helper_apk_end - phone_helper_apk_start);
@@ -884,25 +887,19 @@ static bool phone_srv_ensure_locked(bool force_daemon) {
     if (pc != ESP_OK) return false;
     esp_err_t rin = adb_host_exec_cmd_capture("pm install -r -i com.esp32adb.filesrv /data/local/tmp/adb_srv/helper.apk", inst, sizeof(inst));
     ESP_LOGI(TAG, "phone_srv: install rc=%d out='%s'", (int)rin, inst);
+    if (!strstr(inst, "Success")) { ESP_LOGE(TAG, "phone_srv: install failed"); return false; }
     esp_err_t rsta = adb_host_exec_cmd_capture("am start -n com.esp32adb.filesrv/.Starter", tmp, sizeof(tmp));
     ESP_LOGI(TAG, "phone_srv: am start rc=%d out='%s'", (int)rsta, tmp);
     if (strlen(ip_out) < 7) get_phone_lan_ip(ip_out, sizeof(ip_out));
-    bool pto = false;
-    for (int i = 0; i < 15 && strlen(ip_out) >= 7; i++) {
-        if (phone_port_open(ip_out, s_phone_port)) { pto = true; break; }
-        vTaskDelay(pdMS_TO_TICKS(300));
-    }
-    if (strlen(ip_out) >= 7 && pto) {
-        char vcmd[320];
-        snprintf(vcmd, sizeof(vcmd), "mkdir -p " PHONE_HELPER_DIR "; echo '%s' > " PHONE_HELPER_DIR "/helper.version; chmod 644 " PHONE_HELPER_DIR "/helper.version", HELPER_VERSION);
-        adb_host_exec_cmd_capture(vcmd, tmp, sizeof(tmp));
-        strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);
-        s_phone_srv_running = true;
-        start_shell_daemon_ex(true);
-        push_session_key(); /* 首次安装后也写固定 key，helper 的 hbLoop 会读取 */
-        return true;
-    }
-    return false;
+    if (strlen(ip_out) >= 7) strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);
+    s_phone_srv_running = true;
+    start_shell_daemon_ex(true);
+    push_session_key(); /* 首次安装后也写固定 key，helper 的 hbLoop 会读取 */
+    /* 安装成功就记版本；helper 是否会回包由守护脚本的 am start 兜底 */
+    char vcmd[320];
+    snprintf(vcmd, sizeof(vcmd), "mkdir -p " PHONE_HELPER_DIR "; echo '%s' > " PHONE_HELPER_DIR "/helper.version; chmod 644 " PHONE_HELPER_DIR "/helper.version", HELPER_VERSION);
+    adb_host_exec_cmd_capture(vcmd, tmp, sizeof(tmp));
+    return true;
 }
 
 static esp_err_t api_phone_install_handler(httpd_req_t *req) {
