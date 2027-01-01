@@ -200,6 +200,7 @@ public class FileSrvService extends Service {
                 fos.write(String.valueOf(System.currentTimeMillis() / 1000).getBytes("UTF-8"));
                 fos.close();
                 hb.setReadable(true, false);
+                reloadSessionKey();
             } catch (Exception ignored) {}
             try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
         }
@@ -266,38 +267,45 @@ public class FileSrvService extends Service {
         return sh(script, 20000);
     }
 
-    /** Keep key and liveness in sync by polling the board from the phone; works even when board->phone pings fail. */
+    /** 读取板子写入的固定会话 key（session.key），不再轮换。 */
+    private void reloadSessionKey() {
+        try {
+            File f = new File(dir, "session.key");
+            if (f.isFile()) {
+                String k = new String(AdbLocal.readAll(f), "UTF-8").trim();
+                if (k.length() >= 8) updateToken(k);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    /** 轮询板子独立健康端口 8082：只有板子在线且 ADB 会话就绪才刷新存活时间。 */
     private void boardLoop() {
         while (running) {
             String ip = boardIp;
             if (ip != null && !ip.isEmpty()) {
                 HttpURLConnection c = null;
                 try {
-                    c = (HttpURLConnection) new URL("http://" + ip + "/api/helper/key").openConnection();
+                    c = (HttpURLConnection) new URL("http://" + ip + ":8082/health").openConnection();
                     c.setConnectTimeout(1500); c.setReadTimeout(2000);
                     c.setRequestMethod("GET");
                     if (c.getResponseCode() == 200) {
                         InputStream is = c.getInputStream();
                         ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                        byte[] b = new byte[512]; int n;
+                        byte[] b = new byte[256]; int n;
                         while ((n = is.read(b)) > 0) bos.write(b, 0, n);
                         is.close();
                         String body = bos.toString("UTF-8");
-                        int p = body.indexOf("\"key\":\"");
-                        if (p >= 0) {
-                            p += 7;
-                            int e = body.indexOf('"', p);
-                            if (e > p) {
-                                String k = body.substring(p, e);
-                                if (k.length() >= 8) { updateToken(k); lastBoard = System.currentTimeMillis(); }
-                            }
-                        }
+                        boolean adbOk = body.contains("\"adb_ok\":true");
+                        if (adbOk) lastBoard = System.currentTimeMillis();
                         long now = System.currentTimeMillis();
-                        if (now - lastBoardPollLog >= 60000) { lastBoardPollLog = now; flog("board poll ok ip=" + ip); }
+                        if (now - lastBoardPollLog >= 60000) {
+                            lastBoardPollLog = now;
+                            flog("board health ip=" + ip + " adb_ok=" + adbOk);
+                        }
                     }
                 } catch (Throwable t) {
                     long now = System.currentTimeMillis();
-                    if (now - lastBoardPollLog >= 60000) { lastBoardPollLog = now; flog("board poll failed ip=" + ip + ": " + t); }
+                    if (now - lastBoardPollLog >= 60000) { lastBoardPollLog = now; flog("board health failed ip=" + ip + ": " + t); }
                 }
                 finally { if (c != null) c.disconnect(); }
             }
@@ -652,7 +660,6 @@ public class FileSrvService extends Service {
                 updateToken(k);
                 String e = queryParam(query, "esp");
                 if (e != null && e.length() > 0 && e.length() < 64) boardIp = e;
-                lastBoard = System.currentTimeMillis();
                 respondJson(out, "200 OK", "{\"ok\":true}"); return;
             }
             if (path.equals("/status")) {

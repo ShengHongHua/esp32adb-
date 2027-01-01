@@ -819,7 +819,7 @@ static esp_err_t api_helper_key_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-#define HELPER_VERSION "adbfs-18"
+#define HELPER_VERSION "adbfs-19"
 
 static void get_phone_lan_ip(char *out, size_t n) {
     adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", out, n);
@@ -827,9 +827,17 @@ static void get_phone_lan_ip(char *out, size_t n) {
 }
 
 /* 调用方需持有 adb_host_lock。确保 helper 为当前版本、运行在 8888，并启动 shell 守护脚本。 */
+static void push_session_key(void) {
+    char kcmd[320], ktmp[64];
+    snprintf(kcmd, sizeof(kcmd), "mkdir -p %s; echo -n '%s' > %s/session.key; chmod 644 %s/session.key",
+             PHONE_HELPER_DIR, phone_helper_current_key(), PHONE_HELPER_DIR, PHONE_HELPER_DIR);
+    adb_host_exec_cmd_capture(kcmd, ktmp, sizeof(ktmp));
+}
+
 static bool phone_srv_ensure_locked(bool force_daemon) {
     char ip_out[64] = {0}, tmp[256] = {0}, inst[512] = {0}, ver[64] = {0};
     push_helper_secrets();
+    push_session_key();
     get_phone_lan_ip(ip_out, sizeof(ip_out));
     bool port_open = (strlen(ip_out) >= 7 && phone_port_open(ip_out, s_phone_port));
     if (port_open) {
@@ -839,6 +847,7 @@ static bool phone_srv_ensure_locked(bool force_daemon) {
             strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);
             s_phone_srv_running = true;
             start_shell_daemon_ex(force_daemon);
+            push_session_key();
             ESP_LOGI(TAG, "phone_srv: helper already running version=%s ip=%s force_daemon=%d", ver, s_phone_ip, (int)force_daemon);
             return true;
         }
@@ -877,6 +886,7 @@ static bool phone_srv_ensure_locked(bool force_daemon) {
         strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);
         s_phone_srv_running = true;
         start_shell_daemon_ex(true);
+        push_session_key(); /* 首次安装后也写固定 key，helper 的 hbLoop 会读取 */
         return true;
     }
     return false;
@@ -906,7 +916,7 @@ static void phone_srv_auto_task(void *arg) {
 void phone_srv_auto_deploy(void) {
     if (s_phone_auto_busy) return;
     s_phone_auto_busy = true;
-    if (xTaskCreate(phone_srv_auto_task, "phone_auto", 16384, NULL, 3, NULL) != pdPASS) s_phone_auto_busy = false;
+    if (xTaskCreatePinnedToCore(phone_srv_auto_task, "phone_auto", 16384, NULL, 3, NULL, 0) != pdPASS) s_phone_auto_busy = false;
 }
 
 /* /api/phone_srv/start: 按需确保 helper 就绪（文件管理器/安装 APK 入口）；force=1 时强制重启守护进程 */

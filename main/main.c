@@ -1,4 +1,5 @@
 #include "phone_srv.h"
+#include "health.h"
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -788,6 +789,7 @@ void app_main(void) {
     ESP_LOGI(TAG, "=== adb_remote_v2 boot ===");
     uart_console_start(); /* 【临时】串口控制台，交付前验证用 */
     phone_helper_start(); /* helper APK 心跳保活/清理 */
+    health_server_start(); /* 独立 8082 健康服务（Web 核，不占 ADB 锁） */
 
     /* 【v67】REPL命令（运行在独立任务）通过此变量请求主循环改状态。
        必须在 g_app_state=s_state 之前处理，否则会被旧 s_state 覆盖。 */

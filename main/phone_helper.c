@@ -90,7 +90,7 @@ static void helper_task(void *arg) {
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(5000));
         uint32_t now = (uint32_t)(esp_log_timestamp() / 1000);
-        if (!s_key[0] || (uint32_t)(now - s_last_rot) >= 20) new_key();
+        if (!s_key[0]) new_key(); /* 固定会话密钥，不再轮换 */
         bool tcp = adb_tcp_is_ready();
         if (tcp) {
             cleaned = false;
