@@ -34,6 +34,7 @@
 #include "lwip/ip4_addr.h"
 #include "uart_console.h"
 #include "phone_helper.h"
+#include "driver/gpio.h"
 #include <stdlib.h>
 
 static const char *TAG = "MAIN";
@@ -750,7 +751,54 @@ static void fs_key_guard_task(void *arg) {
     }
 }
 
+/* 板载 WS2812 RGB 灯：YD-ESP32-S3 v1.4 数据脚 GPIO48（部分 v1.1 兼容板是 GPIO38）。
+ * 上电时数据脚悬空会让 WS2812 随机亮；这里在 app_main 一开始就把它拉低并保持，
+ * WS2812 收到 >50us 低电平后复位，显示黑色。UART0 在 GPIO43/44，和 RGB 数据脚不是同一根线。 */
+static void board_rgb_led_off(void) {
+    const int pins[] = {48, 38};
+    for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
+        gpio_reset_pin((gpio_num_t)pins[i]);
+        gpio_set_direction((gpio_num_t)pins[i], GPIO_MODE_OUTPUT);
+        gpio_set_level((gpio_num_t)pins[i], 0);
+    }
+}
+
+/* COM（USB-UART）口是否有 5V：需要外部 22k/33k 分压接到 GPIO18。
+ * GPIO18 打开内部上拉：没有接分压时读到高，不会误报；接了之后 COM 没电读到低。 */
+static void board_com_vbus_sense_init(void) {
+    gpio_config_t io = {
+        .pin_bit_mask = (1ULL << 18),
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&io);
+}
+
+static bool board_com_vbus_present(void) {
+    return gpio_get_level(GPIO_NUM_18) != 0;
+}
+
+/* COM 口没电（供电来自原生 USB 或 5V 脚）时提示换到串口。
+ * 一直提示到 COM 口插上，最长 8 秒；没有接分压时不会触发。 */
+static void board_show_power_warning(void) {
+    if (board_com_vbus_present()) return;
+    ssd1306_clear();
+    ssd1306_draw_cn(40, 8, 0x8BF7);   /* 请 */
+    ssd1306_draw_cn(56, 8, 0x63D2);   /* 插 */
+    ssd1306_draw_cn(72, 8, 0x7EBF);   /* 线 */
+    ssd1306_draw_str(28, 38, "USE COM PORT");
+    ssd1306_update();
+    for (int i = 0; i < 80; i++) {
+        if (board_com_vbus_present()) break;
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+}
+
 void app_main(void) {
+    board_rgb_led_off();
+    board_com_vbus_sense_init();
     /* 【PSRAM 探测】启动即记录内部 SRAM 与 PSRAM 的可用情况，供日志分析 */
     ESP_LOGI(TAG, "MEM_PROBE internal_total=%u internal_free=%u internal_largest=%u",
              (unsigned)heap_caps_get_total_size(MALLOC_CAP_INTERNAL),
@@ -800,6 +848,7 @@ void app_main(void) {
     /* 初始化完成：机器人从左侧走进来吞掉屏幕中央的文字，然后进入主菜单。
        动画故意放在所有初始化之后、主循环之前，启动期间用户先看到中间那行字。 */
     ssd1306_boot_animation();
+    board_show_power_warning();
 
     /* 【v67】REPL命令（运行在独立任务）通过此变量请求主循环改状态。
        必须在 g_app_state=s_state 之前处理，否则会被旧 s_state 覆盖。 */
