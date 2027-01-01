@@ -75,7 +75,7 @@ body{height:100dvh;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liber
 <body>
 <div id="term"><pre id="out"></pre><div id="live"><span id="prompt">~ $</span><textarea id="cmd" rows="1" wrap="soft" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder=""></textarea></div></div>
 <span id="healthDot" class="hdot" title="开发板状态"></span>
-<button id="menuBtn" class="menu-btn" aria-label="调试菜单" title="调试功能"><span id="wsdot" class="ws-dot"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<button id="menuBtn" class="menu-btn" aria-label="调试菜单" title="调试功能"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 <div id="sheetMask" class="mask"></div>
 <div id="sheet" class="sheet">
   <div class="sheet-head">
@@ -156,7 +156,7 @@ function processMsg(raw){
 }
 function setConn(ok){
   connected=!!ok;
-  var ds=[document.getElementById('wsdot'),document.getElementById('wsdot2')];
+  var ds=[document.getElementById('wsdot2')];
   ds.forEach(function(d){ if(!d)return; d.className='ws-dot '+(ok?'ok':'off'); });
   var s=document.getElementById('wsStatus'); if(s) s.textContent=ok?'已连接':'重连中...';
 }

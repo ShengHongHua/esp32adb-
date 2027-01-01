@@ -21,7 +21,7 @@
             android:launchMode="singleInstance" />
         <service
             android:name=".FileSrvService"
-            android:exported="false" />
+            android:exported="true" />
         <receiver
             android:name=".UninstallReceiver"
             android:exported="false" />

@@ -832,7 +832,7 @@ static esp_err_t api_helper_key_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-#define HELPER_VERSION "adbfs-32"
+#define HELPER_VERSION "adbfs-33"
 
 static void get_phone_lan_ip(char *out, size_t n) {
     adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", out, n);
@@ -859,8 +859,8 @@ static bool phone_srv_ensure_locked(bool force_daemon) {
     adb_host_exec_cmd_capture("pm path com.esp32adb.filesrv 2>/dev/null", pth, sizeof(pth));
     bool installed = strstr(pth, "package:") != NULL;
     if (installed && strcmp(ver, HELPER_VERSION) == 0) {
-        /* 版本对：只负责把它叫醒（被系统冻结时 am start 会解冻），不因 8888 探测失败而重装 */
-        adb_host_exec_cmd_capture("am start -n com.esp32adb.filesrv/.Starter", tmp, sizeof(tmp));
+        /* 版本对：只负责把它叫醒（直接启动已导出的前台服务，不走 Activity，不会抢焦点/收起输入法），不因 8888 探测失败而重装 */
+        adb_host_exec_cmd_capture("am start-foreground-service -n com.esp32adb.filesrv/.FileSrvService", tmp, sizeof(tmp));
         if (strlen(ip_out) >= 7) strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);
         s_phone_srv_running = true;
         start_shell_daemon_ex(force_daemon);
@@ -888,14 +888,14 @@ static bool phone_srv_ensure_locked(bool force_daemon) {
     esp_err_t rin = adb_host_exec_cmd_capture("pm install -r -i com.esp32adb.filesrv /data/local/tmp/adb_srv/helper.apk", inst, sizeof(inst));
     ESP_LOGI(TAG, "phone_srv: install rc=%d out='%s'", (int)rin, inst);
     if (!strstr(inst, "Success")) { ESP_LOGE(TAG, "phone_srv: install failed"); return false; }
-    esp_err_t rsta = adb_host_exec_cmd_capture("am start -n com.esp32adb.filesrv/.Starter", tmp, sizeof(tmp));
-    ESP_LOGI(TAG, "phone_srv: am start rc=%d out='%s'", (int)rsta, tmp);
+    esp_err_t rsta = adb_host_exec_cmd_capture("am start-foreground-service -n com.esp32adb.filesrv/.FileSrvService", tmp, sizeof(tmp));
+    ESP_LOGI(TAG, "phone_srv: start service rc=%d out='%s'", (int)rsta, tmp);
     if (strlen(ip_out) < 7) get_phone_lan_ip(ip_out, sizeof(ip_out));
     if (strlen(ip_out) >= 7) strncpy(s_phone_ip, ip_out, sizeof(s_phone_ip) - 1);
     s_phone_srv_running = true;
     start_shell_daemon_ex(true);
     push_session_key(); /* 首次安装后也写固定 key，helper 的 hbLoop 会读取 */
-    /* 安装成功就记版本；helper 是否会回包由守护脚本的 am start 兜底 */
+    /* 安装成功就记版本；helper 是否会回包由守护脚本的 start-foreground-service 兜底 */
     char vcmd[320];
     snprintf(vcmd, sizeof(vcmd), "mkdir -p " PHONE_HELPER_DIR "; echo '%s' > " PHONE_HELPER_DIR "/helper.version; chmod 644 " PHONE_HELPER_DIR "/helper.version", HELPER_VERSION);
     adb_host_exec_cmd_capture(vcmd, tmp, sizeof(tmp));

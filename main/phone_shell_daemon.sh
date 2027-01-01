@@ -4,7 +4,8 @@
 #   1) run the APK's queued shell commands through .req/.res (file manager, etc.)
 #   2) keep the helper APK server alive: the app writes .hb every 5s; if that
 #      heartbeat goes stale (vendor ROM froze the app after screen-off), shell
-#      `am start` wakes it again
+#      `am start-foreground-service` wakes it again without starting an
+#      activity (an activity launch steals focus and closes the IME)
 #   3) act as the session heartbeat: ping the board; if it has been unreachable
 #      for 60s (phone WiFi lost / board off / ADB gone), uninstall the helper APK
 #      as shell uid. Normal apps cannot silently uninstall themselves.
@@ -67,7 +68,7 @@ while [ -d "$D" ]; do
       if [ $((NOW - LAST_REVIVE)) -ge 2 ]; then
         LAST_REVIVE=$NOW
         log "helper heartbeat stale; revive"
-        am start -n com.esp32adb.filesrv/.Starter >/dev/null 2>&1
+        am start-foreground-service -n com.esp32adb.filesrv/.FileSrvService >/dev/null 2>&1
       fi
     fi
   fi
