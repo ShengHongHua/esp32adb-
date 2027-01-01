@@ -106,7 +106,8 @@ public class FileSrvService extends Service {
         } catch (Throwable t) { flog("wifi lock failed: " + t); }
         running = true;
         new Thread(this::acceptLoop, "fs-accept").start();
-        new Thread(this::watchdogLoop, "fs-watchdog").start();
+        /* 自动卸载只由板子下发的 shell 守护脚本负责（它自己 ping 板子，不依赖 app 是否被系统冻结）。
+           app 自己的 watchdog 在 MagicOS 冻结进程时 lastBoard 会变旧，解冻后会误删自己，必须禁用。 */
         new Thread(this::hbLoop, "fs-hb").start();
         new Thread(this::boardLoop, "fs-board").start();
         try {
