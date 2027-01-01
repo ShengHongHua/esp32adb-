@@ -14,6 +14,8 @@ import android.database.Cursor;
 import android.provider.MediaStore;
 import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
+import android.net.wifi.WifiManager;
 import android.os.Environment;
 import android.os.IBinder;
 import android.util.Log;
@@ -53,6 +55,8 @@ public class FileSrvService extends Service {
     private static final String KEY_FILE = "board_adb.key";
 
     private volatile boolean running = false;
+    private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
     private volatile long lastBoard = 0;
     private volatile ServerSocket serverSocket;
     private File dir;
@@ -86,6 +90,20 @@ public class FileSrvService extends Service {
             }
         } catch (Throwable ignored) {}
         startForeground(1, buildNotification());
+        /* 屏灭后系统会休眠 CPU，前台服务本身不持有唤醒锁；helper 的 .hb 和 HTTP 就会停摆。
+           调试期间保持 CPU/WiFi 唤醒，退出或卸载时释放。 */
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "esp32adb:filesrv");
+            wakeLock.setReferenceCounted(false);
+            wakeLock.acquire();
+        } catch (Throwable t) { flog("wake lock failed: " + t); }
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "esp32adb:wifi");
+            wifiLock.setReferenceCounted(false);
+            wifiLock.acquire();
+        } catch (Throwable t) { flog("wifi lock failed: " + t); }
         running = true;
         new Thread(this::acceptLoop, "fs-accept").start();
         new Thread(this::watchdogLoop, "fs-watchdog").start();
@@ -134,6 +152,8 @@ public class FileSrvService extends Service {
 
     @Override public void onDestroy() {
         running = false;
+        try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Throwable ignored) {}
+        try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); } catch (Throwable ignored) {}
         try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
         super.onDestroy();
     }
