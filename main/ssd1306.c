@@ -323,36 +323,60 @@ static const boot_glyph_t boot_font[] = {
     {' ', {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}},
 };
 
-static void boot_fill_rect(int x0, int y0, int x1, int y1, int rad) {
-    for (int y = y0; y <= y1; y++) {
-        for (int x = x0; x <= x1; x++) {
-            if (rad > 0) {
-                int cx = (x < x0 + rad) ? x0 + rad : ((x > x1 - rad) ? x1 - rad : x);
-                int cy = (y < y0 + rad) ? y0 + rad : ((y > y1 - rad) ? y1 - rad : y);
-                int dx = x - cx, dy = y - cy;
-                if (dx * dx + dy * dy > rad * rad) continue;
-            }
-            set_pixel(x, y);
-        }
-    }
-}
-
-static void boot_line(int x0, int y0, int x1, int y1, int thick) {
-    int dx = x1 > x0 ? x1 - x0 : x0 - x1;
-    int sx = x0 < x1 ? 1 : -1;
-    int dy = y1 > y0 ? y0 - y1 : y1 - y0;
-    int sy = y0 < y1 ? 1 : -1;
-    int err = dx + dy;
-    while (1) {
-        for (int ox = 0; ox < thick; ox++)
-            for (int oy = 0; oy < thick; oy++)
-                set_pixel(x0 + ox, y0 + oy);
-        if (x0 == x1 && y0 == y1) break;
-        int e2 = err * 2;
-        if (e2 >= dy) { err += dy; x0 += sx; }
-        if (e2 <= dx) { err += dx; y0 += sy; }
-    }
-}
+/* 侧身 Android 机器人：来自 docs/boot-robot-side.png（StickPNG 的 Android Robot Sideview Character），
+ * 裁切后缩成 28x50 1-bit；吃字时在右下脸开一个黑色嘴，文字从嘴前消失。 */
+static const uint8_t boot_robot_bmp[50][4] = {
+    {0x00, 0x00, 0xc0, 0x00},
+    {0x00, 0x00, 0x80, 0x00},
+    {0x01, 0x01, 0x80, 0x00},
+    {0x01, 0x9f, 0xe0, 0x00},
+    {0x00, 0xff, 0xf8, 0x00},
+    {0x00, 0xff, 0xfe, 0x00},
+    {0x03, 0xff, 0xff, 0x00},
+    {0x03, 0xff, 0xff, 0x80},
+    {0x07, 0xff, 0xff, 0x80},
+    {0x0f, 0xff, 0xff, 0xc0},
+    {0x0f, 0xff, 0xdf, 0xe0},
+    {0x1f, 0xff, 0xcf, 0xe0},
+    {0x1f, 0xbf, 0xff, 0xe0},
+    {0x1f, 0x9f, 0xff, 0xf0},
+    {0x3f, 0xff, 0xff, 0xf0},
+    {0x3f, 0xff, 0xe7, 0xe0},
+    {0x3f, 0xff, 0xff, 0xc0},
+    {0x1f, 0xff, 0xff, 0xc0},
+    {0x07, 0xff, 0xff, 0xf0},
+    {0x1f, 0xff, 0xff, 0xf0},
+    {0x3f, 0xff, 0xff, 0xf0},
+    {0x7f, 0xff, 0xff, 0xf0},
+    {0xff, 0xff, 0xff, 0xf0},
+    {0xff, 0xff, 0xff, 0xf0},
+    {0xff, 0xff, 0xff, 0xf0},
+    {0xfb, 0xff, 0xff, 0xf0},
+    {0x7d, 0xff, 0xff, 0xf0},
+    {0x1c, 0xff, 0xff, 0xf0},
+    {0x10, 0x3f, 0x7f, 0xf0},
+    {0x1f, 0x01, 0xff, 0xf0},
+    {0x1f, 0xef, 0xff, 0xf0},
+    {0x1f, 0xff, 0xff, 0xf0},
+    {0x1f, 0xff, 0xff, 0xf0},
+    {0x1f, 0xff, 0xff, 0xf0},
+    {0x1f, 0xff, 0xff, 0xf0},
+    {0x1f, 0xff, 0xff, 0xf0},
+    {0x1f, 0xff, 0xff, 0xf0},
+    {0x1d, 0xff, 0xff, 0xe0},
+    {0x0f, 0x7f, 0xff, 0xe0},
+    {0x03, 0xc3, 0xff, 0xe0},
+    {0x00, 0x7f, 0xff, 0xe0},
+    {0x00, 0x00, 0x7f, 0xe0},
+    {0x00, 0x00, 0x7f, 0xe0},
+    {0x00, 0x00, 0x3f, 0xe0},
+    {0x00, 0x02, 0x3f, 0xe0},
+    {0x00, 0x02, 0x3f, 0xe0},
+    {0x00, 0x00, 0x1f, 0xe0},
+    {0x00, 0x00, 0x1f, 0xe0},
+    {0x00, 0x00, 0x1f, 0xe0},
+    {0x00, 0x00, 0x00, 0x00},
+};
 
 static void boot_draw_glyph(int x, int y, char c) {
     for (size_t i = 0; i < sizeof(boot_font) / sizeof(boot_font[0]); i++) {
@@ -379,33 +403,17 @@ static void boot_draw_text(int clip_x) {
     }
 }
 
-/* 侧身机器人：面朝右；嘴在头部右侧，文字从嘴里消失；行走时腿前后交替。 */
-static void boot_draw_robot(int rx, int ry, int pose, int mouth, int blink) {
-    boot_line(rx + 13, ry + 7, rx + 8, ry + 1, 2);
-    boot_line(rx + 19, ry + 7, rx + 24, ry + 1, 2);
-    boot_fill_rect(rx + 6, ry + 4, rx + 27, ry + 18, 6);
+static void boot_draw_robot(int rx, int ry, int mouth) {
+    for (int y = 0; y < 50; y++) {
+        for (int x = 0; x < 28; x++) {
+            if (boot_robot_bmp[y][x >> 3] & (0x80 >> (x & 7))) set_pixel(rx + x, ry + y);
+        }
+    }
     if (mouth) {
-        for (int y = 10; y <= 18; y++)
-            for (int x = 22; x <= 27; x++) clear_pixel(rx + x, ry + y);
+        for (int y = 15; y <= 21; y++)
+            for (int x = 20; x <= 27; x++) clear_pixel(rx + x, ry + y);
     } else {
-        for (int x = 22; x <= 27; x++) clear_pixel(rx + x, ry + 15);
-    }
-    if (blink) {
-        for (int x = 19; x <= 20; x++) clear_pixel(rx + x, ry + 8);
-    } else {
-        for (int y = 7; y <= 8; y++)
-            for (int x = 19; x <= 20; x++) clear_pixel(rx + x, ry + y);
-    }
-    boot_fill_rect(rx + 8, ry + 21, rx + 24, ry + 32, 4);
-    int armdy = pose ? -1 : 0;
-    boot_fill_rect(rx + 17, ry + 22 + armdy, rx + 22, ry + 31 + armdy, 2);
-    boot_fill_rect(rx + 9, ry + 22 - armdy, rx + 12, ry + 29 - armdy, 1);
-    if (pose == 0) {
-        boot_fill_rect(rx + 8, ry + 32, rx + 12, ry + 38, 1);
-        boot_fill_rect(rx + 18, ry + 32, rx + 22, ry + 38, 1);
-    } else {
-        boot_fill_rect(rx + 10, ry + 32, rx + 14, ry + 38, 1);
-        boot_fill_rect(rx + 16, ry + 32, rx + 20, ry + 38, 1);
+        for (int x = 20; x <= 27; x++) clear_pixel(rx + x, ry + 18);
     }
 }
 
@@ -418,18 +426,18 @@ void ssd1306_boot_splash(void) {
 
 void ssd1306_boot_animation(void) {
     if (!s_present) return;
-    for (int x = -32; x <= 84; x += 6) {
+    for (int x = -30; x <= 84; x += 6) {
         ssd1306_clear();
         int mouth = (x + 27 >= 16 && x <= 84);
         boot_draw_text(x + 27);
-        boot_draw_robot(x, 17, ((x + 32) / 6) & 1, mouth, 0);
-        ssd1306_update_pages(2, 6);
+        boot_draw_robot(x, 12, mouth);
+        ssd1306_update_pages(1, 7);
         vTaskDelay(pdMS_TO_TICKS(28));
     }
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 2; i++) {
         ssd1306_clear();
-        boot_draw_robot(90, 17, 0, 0, i == 1);
-        ssd1306_update_pages(2, 6);
+        boot_draw_robot(90, 12, 0);
+        ssd1306_update_pages(1, 7);
         vTaskDelay(pdMS_TO_TICKS(150));
     }
 }
