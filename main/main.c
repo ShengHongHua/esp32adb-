@@ -990,10 +990,10 @@ void app_main(void) {
                     s_tcp_retry = 0;
                     /* 掉网时 event bit 可能还保持“已连接”；定期用现有 ADB 连接做真实探测 */
                     uint32_t probe_now = (uint32_t)esp_log_timestamp();
-                    if ((uint32_t)(probe_now - s_last_adb_probe) >= 5000) {
+                    if ((uint32_t)(probe_now - s_last_adb_probe) >= 2000) {
                         s_last_adb_probe = probe_now;
                         adb_host_lock();
-                        esp_err_t pe = adb_host_probe(1500);
+                        esp_err_t pe = adb_host_probe(800);
                         adb_host_unlock();
                         if (pe != ESP_OK) {
                             ESP_LOGW(TAG, "ADB liveness probe failed, return to scan");

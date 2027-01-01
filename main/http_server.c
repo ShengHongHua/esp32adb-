@@ -501,6 +501,7 @@ static esp_err_t api_screenshot_handler(httpd_req_t *req) {
     }
     httpd_resp_set_type(req, "image/png");
     httpd_resp_set_hdr(req, "Cache-Control", "no-cache, no-store");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     uint8_t buf[4096];
     int r; size_t total = 0; int reads = 0;
     while ((r = adb_sync_pull_read(buf, sizeof(buf))) > 0) {
@@ -819,7 +820,7 @@ static esp_err_t api_helper_key_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-#define HELPER_VERSION "adbfs-19"
+#define HELPER_VERSION "adbfs-20"
 
 static void get_phone_lan_ip(char *out, size_t n) {
     adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", out, n);
@@ -1141,5 +1142,22 @@ esp_err_t http_server_start(void) {
     httpd_register_uri_handler(server, &u_api_psrv_shot);
     httpd_register_uri_handler(server, &u_api_prog_get);
     httpd_register_uri_handler(server, &u_api_prog_post);
+    /* 长请求独立 httpd：截图、录屏放 Core 1，主 httpd（Core 0）保持响应 */
+    httpd_config_t lcfg = HTTPD_DEFAULT_CONFIG();
+    lcfg.server_port = 8083; lcfg.stack_size = 8192; lcfg.core_id = 1;
+    lcfg.lru_purge_enable = true; lcfg.max_uri_handlers = 8;
+    lcfg.recv_wait_timeout = 120; lcfg.send_wait_timeout = 120;
+    httpd_handle_t long_srv = NULL;
+    if (httpd_start(&long_srv, &lcfg) == ESP_OK) {
+        httpd_uri_t l_shot = { .uri="/api/screenshot", .method=HTTP_GET, .handler=api_screenshot_handler };
+        httpd_uri_t l_rec = { .uri="/api/screenrecord", .method=HTTP_GET, .handler=api_screenrecord_handler };
+        httpd_uri_t l_part = { .uri="/api/screenrecord/part", .method=HTTP_GET, .handler=api_screenrecord_part_handler };
+        httpd_register_uri_handler(long_srv, &l_shot);
+        httpd_register_uri_handler(long_srv, &l_rec);
+        httpd_register_uri_handler(long_srv, &l_part);
+        ESP_LOGI("http_srv", "long httpd on :8083 (core1)");
+    } else {
+        ESP_LOGW("http_srv", "long httpd start failed on :8083");
+    }
     started = true; return ESP_OK;
 }

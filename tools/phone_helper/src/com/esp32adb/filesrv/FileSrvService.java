@@ -47,7 +47,7 @@ import java.util.Locale;
 public class FileSrvService extends Service {
     private static final String TAG = "esp32adbfs";
     private static final int PORT = 8888;
-    private static final long HEARTBEAT_TIMEOUT_MS = 300000L;
+    private static final long HEARTBEAT_TIMEOUT_MS = 60000L;
     private static final long PREV_KEY_GRACE_MS = 60000L;
     private static final String CHANNEL_ID = "adb_files";
     private static final String KEY_FILE = "board_adb.key";
