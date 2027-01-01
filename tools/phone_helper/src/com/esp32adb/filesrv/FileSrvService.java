@@ -83,7 +83,7 @@ public class FileSrvService extends Service {
         startForeground(1, buildNotification());
         running = true;
         new Thread(this::acceptLoop, "fs-accept").start();
-        new Thread(this::watchdogLoop, "fs-watchdog").start();
+        /* 不启动心跳自卸载线程：helper 在无线 ADB 调试会话期间保持运行，由板子退出无线调试时卸载 */
         new Thread(this::hbLoop, "fs-hb").start();
         new Thread(this::boardLoop, "fs-board").start();
         try {
@@ -124,7 +124,7 @@ public class FileSrvService extends Service {
         return b.build();
     }
 
-    @Override public int onStartCommand(Intent intent, int flags, int startId) { return START_NOT_STICKY; }
+    @Override public int onStartCommand(Intent intent, int flags, int startId) { return START_STICKY; }
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override public void onDestroy() {
