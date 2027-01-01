@@ -1097,6 +1097,38 @@ static esp_err_t api_phone_srv_upload_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
+static void long_http_task(void *arg) {
+    (void)arg;
+    for (int attempt = 0; attempt < 120; attempt++) {
+        httpd_config_t lcfg = HTTPD_DEFAULT_CONFIG();
+        lcfg.server_port = 8083; lcfg.stack_size = 8192; lcfg.core_id = 1;
+        lcfg.ctrl_port = 32769;
+        lcfg.lru_purge_enable = true; lcfg.max_uri_handlers = 8;
+        lcfg.recv_wait_timeout = 120; lcfg.send_wait_timeout = 120;
+        httpd_handle_t long_srv = NULL;
+        esp_err_t lerr = httpd_start(&long_srv, &lcfg);
+        if (lerr == ESP_OK) {
+            httpd_uri_t l_shot = { .uri="/api/screenshot", .method=HTTP_GET, .handler=api_screenshot_handler };
+            httpd_uri_t l_rec = { .uri="/api/screenrecord", .method=HTTP_GET, .handler=api_screenrecord_handler };
+            httpd_uri_t l_part = { .uri="/api/screenrecord/part", .method=HTTP_GET, .handler=api_screenrecord_part_handler };
+            httpd_uri_t l_psrv = { .uri="/api/phone_srv/start", .method=HTTP_GET, .handler=api_phone_srv_start_handler };
+            httpd_uri_t l_inst = { .uri="/api/phone_srv/install", .method=HTTP_GET, .handler=api_phone_install_handler };
+            httpd_register_uri_handler(long_srv, &l_shot);
+            httpd_register_uri_handler(long_srv, &l_rec);
+            httpd_register_uri_handler(long_srv, &l_part);
+            httpd_register_uri_handler(long_srv, &l_psrv);
+            httpd_register_uri_handler(long_srv, &l_inst);
+            ESP_LOGI("http_srv", "long httpd on :8083 (core1) attempt=%d", attempt + 1);
+            vTaskDelete(NULL);
+            return;
+        }
+        if (attempt == 0 || attempt % 10 == 0) ESP_LOGW("http_srv", "long httpd waiting network: %s (attempt %d)", esp_err_to_name(lerr), attempt + 1);
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+    ESP_LOGE("http_srv", "long httpd never started on :8083");
+    vTaskDelete(NULL);
+}
+
 esp_err_t http_server_start(void) {
     static bool started = false; if (started) return ESP_OK; 
     httpd_handle_t server = NULL; httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -1170,28 +1202,6 @@ esp_err_t http_server_start(void) {
     httpd_register_uri_handler(server, &u_api_psrv_shot);
     httpd_register_uri_handler(server, &u_api_prog_get);
     httpd_register_uri_handler(server, &u_api_prog_post);
-    /* 长请求独立 httpd：截图、录屏放 Core 1，主 httpd（Core 0）保持响应 */
-    httpd_config_t lcfg = HTTPD_DEFAULT_CONFIG();
-    lcfg.server_port = 8083; lcfg.stack_size = 8192; lcfg.core_id = 1;
-    lcfg.ctrl_port = 32769; /* 主 httpd 默认占用 32768，第二个 httpd 必须换控制端口 */
-    lcfg.lru_purge_enable = true; lcfg.max_uri_handlers = 8;
-    lcfg.recv_wait_timeout = 120; lcfg.send_wait_timeout = 120;
-    httpd_handle_t long_srv = NULL;
-    esp_err_t lerr = httpd_start(&long_srv, &lcfg);
-    if (lerr == ESP_OK) {
-        httpd_uri_t l_shot = { .uri="/api/screenshot", .method=HTTP_GET, .handler=api_screenshot_handler };
-        httpd_uri_t l_rec = { .uri="/api/screenrecord", .method=HTTP_GET, .handler=api_screenrecord_handler };
-        httpd_uri_t l_part = { .uri="/api/screenrecord/part", .method=HTTP_GET, .handler=api_screenrecord_part_handler };
-        httpd_uri_t l_psrv = { .uri="/api/phone_srv/start", .method=HTTP_GET, .handler=api_phone_srv_start_handler };
-        httpd_uri_t l_inst = { .uri="/api/phone_srv/install", .method=HTTP_GET, .handler=api_phone_install_handler };
-        httpd_register_uri_handler(long_srv, &l_shot);
-        httpd_register_uri_handler(long_srv, &l_rec);
-        httpd_register_uri_handler(long_srv, &l_part);
-        httpd_register_uri_handler(long_srv, &l_psrv);
-        httpd_register_uri_handler(long_srv, &l_inst);
-        ESP_LOGI("http_srv", "long httpd on :8083 (core1)");
-    } else {
-        ESP_LOGW("http_srv", "long httpd start failed on :8083: %s", esp_err_to_name(lerr));
-    }
+    xTaskCreatePinnedToCore(long_http_task, "long_http", 4096, NULL, 4, NULL, 0);
     started = true; return ESP_OK;
 }
