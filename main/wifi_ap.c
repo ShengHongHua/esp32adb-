@@ -163,6 +163,7 @@ bool wifi_sta_connect(void) {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
+    esp_wifi_set_ps(WIFI_PS_NONE); /* 关闭 modem sleep，降低无线 ADB 抖动/掉线 */
 
     /* 【修复】必须等到 GOT_IP（DHCP 拿到地址）才算连接成功，
        仅 WIFI_CONNECTED_BIT（L2 关联）时 ip_info.ip.addr 还是 0，TCP 扫描会跳过 */
@@ -224,6 +225,7 @@ esp_err_t wifi_ap_start(void) {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
+    esp_wifi_set_ps(WIFI_PS_NONE);
 
     /* 【v68】配置DHCP DNS选项，让连接的手机把192.168.4.1设为DNS服务器 */
     esp_netif_ip_info_t ip_info;

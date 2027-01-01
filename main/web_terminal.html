@@ -14,6 +14,10 @@ body{height:100dvh;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liber
 #term::-webkit-scrollbar-thumb{background:#2b2b2b;border-radius:3px}
 #term::-webkit-scrollbar-track{background:#000}
 #out{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font:inherit;color:#e5e5e5;min-height:0;user-select:text}
+.echo-prompt{color:#4ade80;font-weight:700}
+.echo-cmd{color:#7dd3fc}
+.info{color:#a1a1aa}
+.err{color:#f87171}
 #live{display:flex;align-items:flex-start;font:inherit;color:#e5e5e5;min-height:1.45em}
 #prompt{color:#4ade80;font-weight:700;white-space:nowrap;margin-right:7px;line-height:1.45}
 #cmd{flex:1;min-width:0;height:1.45em;background:transparent;border:0;outline:0;resize:none;overflow:hidden;padding:0;margin:0;color:#f5f5f5;font:inherit;line-height:1.45;caret-color:#f5f5f5;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;scrollbar-width:none}
@@ -102,14 +106,27 @@ body{height:100dvh;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liber
 <script>
 var termEl=document.getElementById('term'), outEl=document.getElementById('out'), cmdEl=document.getElementById('cmd');
 var PROMPT='~ $ ';
-var outText='', ws=null, connected=false, busy=false, buf='', hist=[], hi=-1;
+var outChars=0, ws=null, connected=false, busy=false, buf='', hist=[], hi=-1;
 var shotBusy=false, progTimer=null;
 function scrollEnd(){ termEl.scrollTop=termEl.scrollHeight; }
 function autoGrow(){ cmdEl.style.height='auto'; cmdEl.style.height=Math.max(cmdEl.scrollHeight,20)+'px'; scrollEnd(); }
 function focusInput(){ try{ cmdEl.focus({preventScroll:true}); }catch(e){ cmdEl.focus(); } autoGrow(); }
-function appendOut(s){ if(!s) return; outText += s; if(outText.length>400000) outText=outText.slice(-300000); outEl.textContent=outText; scrollEnd(); }
-function addLine(t){ appendOut(String(t)+'\n'); }
-function clearOut(){ outText=''; outEl.textContent=''; scrollEnd(); }
+function appendOut(s,cls){
+  if(!s) return;
+  var n;
+  if(cls){ n=document.createElement('span'); n.className=cls; n.textContent=s; }
+  else { n=document.createTextNode(s); }
+  outEl.appendChild(n); outChars += s.length;
+  while(outChars>600000 && outEl.firstChild){
+    var f=outEl.firstChild, t=f.textContent||'';
+    if(t.length>200000){ f.textContent=t.slice(t.length-200000); outChars -= (t.length-200000); break; }
+    outEl.removeChild(f); outChars -= t.length;
+  }
+  scrollEnd();
+}
+function addLine(t,cls){ appendOut(String(t)+'\n', cls); }
+function echoCmd(c){ appendOut(PROMPT,'echo-prompt'); appendOut(c,'echo-cmd'); appendOut('\n'); }
+function clearOut(){ outEl.textContent=''; outChars=0; scrollEnd(); }
 function unstuff(s){ return s.replace(/\001\001/g,'\001'); }
 function processMsg(raw){
   raw=unstuff(raw).replace(/\r\n/g,'\n').replace(/\r/g,'\n');
@@ -150,21 +167,21 @@ function connect(){
 function submit(){
   var c=cmdEl.value;
   cmdEl.value=''; autoGrow();
-  if(!c.trim()){ appendOut(PROMPT+'\n'); return; }
+  if(!c.trim()){ appendOut(PROMPT,'echo-prompt'); appendOut('\n'); return; }
   hist.push(c); hi=hist.length;
   if(c==='clear'||c==='cls'){ clearOut(); return; }
-  appendOut(PROMPT+c+'\n');
+  echoCmd(c);
   if(interceptCmd(c)) return;
   if(ws&&ws.readyState===1){ ws.send(c); busy=true; buf=''; }
   else { addLine('[未连接]'); }
 }
 function sendRaw(c){
   if(!c) return;
-  appendOut(PROMPT+c+'\n');
+  echoCmd(c);
   if(ws&&ws.readyState===1){ ws.send(c); busy=true; buf=''; }
-  else { addLine('[未连接]'); }
+  else { addLine('[未连接]','err'); }
 }
-function wsSend(c){ if(ws&&ws.readyState===1) ws.send(c); else addLine('[未连接]'); }
+function wsSend(c){ if(ws&&ws.readyState===1) ws.send(c); else addLine('[未连接]','err'); }
 cmdEl.addEventListener('input',autoGrow);
 cmdEl.addEventListener('focus',function(){ autoGrow(); });
 cmdEl.addEventListener('keydown',function(e){

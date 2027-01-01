@@ -201,12 +201,22 @@ public class FileSrvService extends Service {
         }
     }
 
-    private String sh(String script) throws Exception {
-        return daemonExec(script, 20000);
+    private boolean daemonHealthy() {
+        try { daemonExec("true", 1500); return true; } catch (Throwable t) { return false; }
     }
 
+    /** Prefer the shell daemon; if it is dead/stuck (common after a helper update), fall back to the
+        board-pushed ADB key over localhost:5555 so the file manager still works without user action. */
     private String sh(String script, long timeoutMs) throws Exception {
-        return daemonExec(script, timeoutMs);
+        if (daemonHealthy()) return daemonExec(script, timeoutMs);
+        PrivateKey k = adbKey();
+        if (k == null) throw new IOException("shell daemon unavailable and no adb key");
+        flog("daemon unavailable, local adb fallback");
+        return AdbLocal.execText(k, adbPub(), script);
+    }
+
+    private String sh(String script) throws Exception {
+        return sh(script, 20000);
     }
 
     private void watchdogLoop() {

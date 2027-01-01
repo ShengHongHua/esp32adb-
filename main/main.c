@@ -1,3 +1,4 @@
+#include "phone_srv.h"
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -75,6 +76,9 @@ static bool s_usb_started = false;
 static bool s_ap_started = false;
 static bool s_scan_started = false;
 static bool s_bootstrap_mode = false;
+static char s_tcp_last_ip[20] = {0};
+static int s_tcp_retry = 0;
+static bool s_phone_auto_kicked = false;
 static bool s_cmd_sent = false;
 static int s_select_idx = 0;
 static bool s_port_no_check = false;   // 不同网络经用户确认后：只执行一次，不做检查/验证
@@ -826,6 +830,13 @@ void app_main(void) {
             s_dirty = true;
         }
 
+        /* 无线 ADB 连上后立即后台准备手机端 helper（安装包/守护进程），文件管理器成为标配 */
+        if (adb_tcp_is_ready() && s_state == STATE_WLAN_CONNECTED) {
+            if (!s_phone_auto_kicked) { s_phone_auto_kicked = true; phone_srv_auto_deploy(); }
+        } else if (!adb_tcp_is_ready()) {
+            s_phone_auto_kicked = false;
+        }
+
         if (s_dirty) { 
             s_dirty = false; 
             if (s_state == STATE_MENU) draw_menu();
@@ -972,6 +983,8 @@ void app_main(void) {
                     }
                 }
                 if (adb_tcp_is_ready()) {
+                    strncpy(s_tcp_last_ip, adb_tcp_get_current_ip(), sizeof(s_tcp_last_ip) - 1);
+                    s_tcp_retry = 0;
                     char local_ip[20] = {0};
                     wifi_get_ip_str(local_ip, sizeof(local_ip));
                     ssd1306_clear(); 
@@ -980,8 +993,21 @@ void app_main(void) {
                     ssd1306_draw_str(0, 32, "E:"); ssd1306_draw_str(18, 32, local_ip);
                     ssd1306_draw_cn(0, 48, 0x8FD4); ssd1306_draw_cn(16, 48, 0x56DE); ssd1306_update();
                 } else {
-                    // 【容错修复】TCP 意外断开，自动退回扫描
-                    ESP_LOGW(TAG, "TCP Connection lost, retrying...");
+                    /* 无线断线：优先自动重连上次的 IP，连续失败才退回扫描，避免一抖就掉线 */
+                    if (strlen(s_tcp_last_ip) >= 7 && s_tcp_retry < 8) {
+                        s_tcp_retry++;
+                        ESP_LOGW(TAG, "TCP lost, reconnect %d/8 -> %s", s_tcp_retry, s_tcp_last_ip);
+                        adb_tcp_stop();
+                        vTaskDelay(pdMS_TO_TICKS(800));
+                        if (adb_tcp_start(s_tcp_last_ip, 5555) == ESP_OK) {
+                            s_bootstrap_mode = true;
+                            s_tcp_retry = 0;
+                            s_dirty = true;
+                        }
+                        break;
+                    }
+                    ESP_LOGW(TAG, "TCP Connection lost after retries, returning to scan");
+                    s_tcp_retry = 0;
                     adb_tcp_stop(); s_bootstrap_mode = false; s_state = STATE_WLAN_SCAN; s_scan_started = false; s_dirty = true; break;
                 }
                     

@@ -53,6 +53,21 @@ bool adb_tcp_connect(const char *ip, int port) {
     // 【极速优化】禁用 Nagle 算法，减少小包延迟
     int nodelay = 1;
     setsockopt(s_sock, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+    /* 无线链路 keepalive：手机/路由器短暂掉线时尽快发现并触发自动重连 */
+    int keepalive = 1;
+    setsockopt(s_sock, SOL_SOCKET, SO_KEEPALIVE, &keepalive, sizeof(keepalive));
+#ifdef TCP_KEEPIDLE
+    int idle = 5;
+    setsockopt(s_sock, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+#endif
+#ifdef TCP_KEEPINTVL
+    int intvl = 2;
+    setsockopt(s_sock, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
+#endif
+#ifdef TCP_KEEPCNT
+    int cnt = 3;
+    setsockopt(s_sock, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
+#endif
     
     // 保持阻塞模式，依靠 select 进行超时控制，避免 send 截断
     return true;
