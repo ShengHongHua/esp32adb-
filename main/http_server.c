@@ -820,7 +820,7 @@ static esp_err_t api_helper_key_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-#define HELPER_VERSION "adbfs-22"
+#define HELPER_VERSION "adbfs-23"
 
 static void get_phone_lan_ip(char *out, size_t n) {
     adb_host_exec_cmd_capture("ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i==\"src\")print $(i+1)}' | head -1", out, n);
@@ -891,6 +891,34 @@ static bool phone_srv_ensure_locked(bool force_daemon) {
         return true;
     }
     return false;
+}
+
+static esp_err_t api_phone_install_handler(httpd_req_t *req) {
+    char q[160] = {0}, name[128] = {0};
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "missing name"); return ESP_FAIL; }
+    if (httpd_query_key_value(q, "name", name, sizeof(name)) != ESP_OK) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "missing name"); return ESP_FAIL; }
+    for (char *p = name; *p; p++) if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '.' || *p == '_' || *p == '-')) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name"); return ESP_FAIL;
+    }
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_type(req, "application/json");
+    char cmd[1024], out[2048] = {0};
+    snprintf(cmd, sizeof(cmd),
+             "mkdir -p /data/local/tmp/adb_srv; cp -f '%s/%s' /data/local/tmp/adb_srv/install.apk; "
+             "pm install -r -i com.esp32adb.filesrv /data/local/tmp/adb_srv/install.apk 2>&1; rc=$?; "
+             "rm -f /data/local/tmp/adb_srv/install.apk; if [ $rc -eq 0 ]; then rm -f '%s/%s'; fi; "
+             "echo; echo __RC=$rc",
+             PHONE_HELPER_DIR, name, PHONE_HELPER_DIR, name);
+    adb_host_lock();
+    esp_err_t rc = adb_host_exec_cmd_capture(cmd, out, sizeof(out));
+    adb_host_unlock();
+    bool ok = (rc == ESP_OK && strstr(out, "Success") != NULL && strstr(out, "__RC=0") != NULL);
+    char resp[512];
+    if (ok) snprintf(resp, sizeof(resp), "{\"ok\":true,\"msg\":\"installed\"}");
+    else snprintf(resp, sizeof(resp), "{\"ok\":false,\"msg\":\"pm install failed\"}");
+    ESP_LOGI(TAG, "board install %s rc=%d ok=%d out='%s'", name, (int)rc, (int)ok, out);
+    httpd_resp_sendstr(req, resp);
+    return ESP_OK;
 }
 
 static volatile bool s_phone_auto_busy = false;
@@ -1153,10 +1181,12 @@ esp_err_t http_server_start(void) {
         httpd_uri_t l_rec = { .uri="/api/screenrecord", .method=HTTP_GET, .handler=api_screenrecord_handler };
         httpd_uri_t l_part = { .uri="/api/screenrecord/part", .method=HTTP_GET, .handler=api_screenrecord_part_handler };
         httpd_uri_t l_psrv = { .uri="/api/phone_srv/start", .method=HTTP_GET, .handler=api_phone_srv_start_handler };
+        httpd_uri_t l_inst = { .uri="/api/phone_srv/install", .method=HTTP_GET, .handler=api_phone_install_handler };
         httpd_register_uri_handler(long_srv, &l_shot);
         httpd_register_uri_handler(long_srv, &l_rec);
         httpd_register_uri_handler(long_srv, &l_part);
         httpd_register_uri_handler(long_srv, &l_psrv);
+        httpd_register_uri_handler(long_srv, &l_inst);
         ESP_LOGI("http_srv", "long httpd on :8083 (core1)");
     } else {
         ESP_LOGW("http_srv", "long httpd start failed on :8083");

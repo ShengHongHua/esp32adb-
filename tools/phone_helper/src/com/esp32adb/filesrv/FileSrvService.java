@@ -818,6 +818,7 @@ public class FileSrvService extends Service {
                     }
                 }
                 fos.close();
+                f.setReadable(true, false);
                 flog("upload " + name + " got=" + got + " expected=" + clen);
                 reportProgress("upload", 100, got, clen, 0, false);
                 respondJson(out, "200 OK", "{\"ok\":" + (got == clen) + ",\"name\":\"" + esc(name) + "\",\"size\":" + got + "}");
