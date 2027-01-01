@@ -12,20 +12,10 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Resolve release tag
-        run: |
-          # v149-trigger is a one-off trigger for a tag that was recreated after a failed
-          # actions/checkout run; it publishes the real v149 release from the v149 tarball.
-          if [ "${GITHUB_REF_NAME}" = "v149-trigger" ]; then
-            echo "RELEASE_TAG=v149" >> "$GITHUB_ENV"
-          else
-            echo "RELEASE_TAG=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
-          fi
-
       - name: Download tagged source tarball
         run: |
           mkdir -p /tmp/rel-src
-          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${RELEASE_TAG}.tar.gz" -o /tmp/rel-src.tar.gz
+          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${GITHUB_REF_NAME}.tar.gz" -o /tmp/rel-src.tar.gz
           tar -xzf /tmp/rel-src.tar.gz -C /tmp/rel-src --strip-components=1
 
       - name: Publish GitHub Release
@@ -33,9 +23,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd /tmp/rel-src
-          gh release create "${RELEASE_TAG}" \
+          gh release create "${GITHUB_REF_NAME}" \
             --repo "${GITHUB_REPOSITORY}" \
-            --title "ESP32-ADB ${RELEASE_TAG}" \
+            --title "ESP32-ADB ${GITHUB_REF_NAME}" \
             --notes-file docs/RELEASE_v149.md \
             release/firmware/adb_remote_v2-v149-merged.bin \
             release/firmware/adb_remote_v2-v149-firmware.zip \
